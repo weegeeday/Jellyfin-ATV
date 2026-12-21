@@ -36,11 +36,8 @@ jobs:
         run: |
           git clone --depth=1 --recursive https://github.com/theos/theos.git "$HOME/theos"
           mkdir -p "$HOME/theos/toolchain/linux/iphone"
-          TOOLCHAIN_URL=$(curl -fsSL https://api.github.com/repos/theos/toolchains/releases/latest \
-            | grep -o 'https://[^"]*iOS-toolchain-linux[^"]*\.tar\.xz' | head -n 1)
-          echo "Downloading toolchain: $TOOLCHAIN_URL"
-          curl -fsSL "$TOOLCHAIN_URL" | tar -xJ -C "$HOME/theos/toolchain/linux/iphone" --strip-components=1 || \
-            curl -fsSL "$TOOLCHAIN_URL" | tar -xJ -C "$HOME/theos/toolchain/linux/iphone"
+          curl -fsSL https://github.com/sbingner/llvm-project/releases/latest/download/linux-ios-arm64e-clang-toolchain.tar.lzma \
+            | tar --lzma -xf - --strip-components=1 -C "$HOME/theos/toolchain/linux/iphone"
           mkdir -p "$HOME/theos/sdks"
           curl -fsSL https://github.com/theos/sdks/archive/refs/heads/master.tar.gz \
             | tar -xz --strip-components=1 -C "$HOME/theos/sdks" "sdks-master/iPhoneOS10.3.sdk"
