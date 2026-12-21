@@ -35,13 +35,14 @@ jobs:
       - name: Install Theos, Linux iOS toolchain, and iPhoneOS 10.3 SDK
         run: |
           git clone --depth=1 --recursive https://github.com/theos/theos.git "$HOME/theos"
-          mkdir -p "$HOME/theos/toolchain/linux/iphone"
-          curl -fsSL https://github.com/sbingner/llvm-project/releases/latest/download/linux-ios-arm64e-clang-toolchain.tar.lzma \
-            | tar --lzma -xf - --strip-components=1 -C "$HOME/theos/toolchain/linux/iphone"
+          mkdir -p "$HOME/theos/toolchain"
+          curl -fsSL https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz \
+            | tar -xJ -C "$HOME/theos/toolchain"
           mkdir -p "$HOME/theos/sdks"
           curl -fsSL https://github.com/theos/sdks/archive/refs/heads/master.tar.gz \
             | tar -xz --strip-components=1 -C "$HOME/theos/sdks" "sdks-master/iPhoneOS10.3.sdk"
-          ls -la "$HOME/theos/toolchain/linux/iphone/bin/clang" "$HOME/theos/sdks/iPhoneOS10.3.sdk"
+          "$HOME/theos/toolchain/linux/iphone/bin/clang" --version | head -n 2
+          ls -la "$HOME/theos/sdks/iPhoneOS10.3.sdk"
 
       - name: Determine release tag & version
         id: meta
