@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -282,7 +283,12 @@ func runUpdateCycle(checkOnly, force bool) {
 
 	_ = os.RemoveAll(tmpDir)
 	_ = os.MkdirAll(tmpDir, 0755)
-	defer os.RemoveAll(tmpDir)
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.RemoveAll(tmpDir)
+		}
+	}()
 
 	writeStatus(Status{State: "downloading", DeviceTag: devTag, InstalledVersion: installed, LatestVersion: rel.TagName})
 	var debPaths []string
@@ -298,7 +304,12 @@ func runUpdateCycle(checkOnly, force bool) {
 	}
 
 	writeStatus(Status{State: "installing", DeviceTag: devTag, InstalledVersion: installed, LatestVersion: rel.TagName})
+	var selfDeb string
 	for _, p := range debPaths {
+		if strings.Contains(filepath.Base(p), "atv-updater") {
+			selfDeb = p
+			continue
+		}
 		log.Printf("Installing %s...", filepath.Base(p))
 		cmd := exec.Command("dpkg", "-i", p)
 		out, err := cmd.CombinedOutput()
@@ -312,6 +323,19 @@ func runUpdateCycle(checkOnly, force bool) {
 	writeInstalledVersion(rel.TagName)
 	writeStatus(Status{State: "up_to_date", DeviceTag: devTag, InstalledVersion: rel.TagName, LatestVersion: rel.TagName})
 	log.Printf("Successfully updated (%s) to %s!", devTag, rel.TagName)
+
+	if selfDeb != "" {
+		// Install atv-updater in a detached session so launchctl unload in prerm/postinst
+		// cannot kill dpkg before postinst reloads the updated daemon.
+		cleanupTmp = false
+		log.Printf("Spawning detached self-update for %s...", filepath.Base(selfDeb))
+		shCmd := fmt.Sprintf("sleep 1; dpkg -i %q; rm -rf %q", selfDeb, tmpDir)
+		cmd := exec.Command("/bin/sh", "-c", shCmd)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := cmd.Start(); err != nil {
+			log.Printf("Failed starting detached self-update: %v", err)
+		}
+	}
 }
 
 func main() {
