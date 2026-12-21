@@ -58,10 +58,10 @@ jobs:
 
       - name: Build & package all .deb files
         env:
-          THEOS: ${{ runner.home }}/theos
-          GO114: ${{ runner.home }}/go114/go/bin/go
           VER: ${{ steps.meta.outputs.version }}
         run: |
+          export THEOS="$HOME/theos"
+          export GO114="$HOME/go114/go/bin/go"
           mkdir -p dist
           LDID="$THEOS/toolchain/linux/iphone/bin/ldid"
           PKGS="atv-ota-block atv-vpn atv-home-cleaner atv-jellyfin atv-remote atv-updater"
