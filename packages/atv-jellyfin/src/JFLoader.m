@@ -10,12 +10,20 @@ static void (*orig_loadAppliances)(id, SEL) = NULL;
 static void (*orig_privLoadAppliances)(id, SEL) = NULL;
 static id (*orig_imageForAppliance)(id, SEL, id) = NULL;
 static id (*orig_iconForAppliance)(id, SEL, id) = NULL;
+static id (*orig_menuIconForAppliance)(id, SEL, id) = NULL;
 static id (*orig_arrangedAppliances)(id, SEL) = NULL;
 static void (*orig_pushForAppOrMerch)(id, SEL, id) = NULL;
 static void (*orig_pushForApp)(id, SEL, id) = NULL;
 
 static NSString *const kJFBundlePath = @"/Applications/AppleTV.app/Appliances/Jellyfin.frappliance";
 static id gJFAppliance = nil;
+
+static id loadJFIconImage(void) {
+    id imgCls = BRCLS(BRImage);
+    if (!imgCls) imgCls = BRCLS(ATVImage);
+    if (!imgCls) return nil;
+    return [imgCls imageWithPath:[kJFBundlePath stringByAppendingPathComponent:@"AppIcon@720.png"]];
+}
 
 static id ensureJFAppliance(id mgr) {
     if (gJFAppliance) return gJFAppliance;
@@ -85,7 +93,7 @@ static id hooked_imageForAppliance(id self, SEL _cmd, id appliance) {
         if (info && [info respondsToSelector:@selector(key)]) {
             NSString *key = [info performSelector:@selector(key)];
             if ([key isEqualToString:@"com.custom.atv.jellyfin"]) {
-                id img = [BRCLS(BRImage) imageWithPath:[kJFBundlePath stringByAppendingPathComponent:@"AppIcon@720.png"]];
+                id img = loadJFIconImage();
                 if (img) return img;
             }
         }
@@ -117,12 +125,26 @@ static id hooked_iconForAppliance(id self, SEL _cmd, id appliance) {
         if (info && [info respondsToSelector:@selector(key)]) {
             NSString *key = [info performSelector:@selector(key)];
             if ([key isEqualToString:@"com.custom.atv.jellyfin"]) {
-                id img = [BRCLS(BRImage) imageWithPath:[kJFBundlePath stringByAppendingPathComponent:@"AppIcon@720.png"]];
+                id img = loadJFIconImage();
                 if (img) return img;
             }
         }
     }
     return orig_iconForAppliance ? orig_iconForAppliance(self, _cmd, appliance) : nil;
+}
+
+static id hooked_menuIconForAppliance(id self, SEL _cmd, id appliance) {
+    if (appliance && [appliance respondsToSelector:@selector(applianceInfo)]) {
+        id info = [appliance performSelector:@selector(applianceInfo)];
+        if (info && [info respondsToSelector:@selector(key)]) {
+            NSString *key = [info performSelector:@selector(key)];
+            if ([key isEqualToString:@"com.custom.atv.jellyfin"]) {
+                id img = loadJFIconImage();
+                if (img) return img;
+            }
+        }
+    }
+    return orig_menuIconForAppliance ? orig_menuIconForAppliance(self, _cmd, appliance) : nil;
 }
 
 static void hooked_pushForApp(id self, SEL _cmd, id appOrMerch) {
@@ -166,6 +188,10 @@ static void ATVJellyfinLoaderInit(void) {
         if (class_getInstanceMethod(mmCls, @selector(_pushControllerForAppliance:))) {
             MSHookMessageEx(mmCls, @selector(_pushControllerForAppliance:), (IMP)hooked_pushForApp, (IMP *)&orig_pushForApp);
         }
+    }
+    Class iconMgrCls = objc_getClass("BRApplianceIconManager");
+    if (iconMgrCls && class_getInstanceMethod(iconMgrCls, @selector(menuIconForAppliance:))) {
+        MSHookMessageEx(iconMgrCls, @selector(menuIconForAppliance:), (IMP)hooked_menuIconForAppliance, (IMP *)&orig_menuIconForAppliance);
     }
     [pool drain];
 }

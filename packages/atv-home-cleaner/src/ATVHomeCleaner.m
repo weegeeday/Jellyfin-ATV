@@ -89,11 +89,35 @@ static void hooked_setAppliances(id self, SEL _cmd, NSArray *appliances) {
 }
 
 static void hooked_setOtherAppliances(id self, SEL _cmd, NSArray *appliances) {
-    orig_setOtherAppliances(self, _cmd, filterAppliances(appliances));
+    (void)appliances;
+    // On ATV3, keep the lower grid empty so Jellyfin sits right next to Settings in the top row.
+    orig_setOtherAppliances(self, _cmd, [NSArray array]);
 }
 
 static void hooked_setTopShelfAppliances(id self, SEL _cmd, NSArray *appliances) {
-    orig_setTopShelfAppliances(self, _cmd, filterAppliances(appliances));
+    NSMutableArray *combined = [NSMutableArray array];
+    if (appliances) [combined addObjectsFromArray:appliances];
+    if ([self respondsToSelector:@selector(appliances)]) {
+        NSArray *allApps = [self performSelector:@selector(appliances)];
+        for (id app in allApps) {
+            if (isAllowedAppliance(app) && ![combined containsObject:app]) {
+                [combined addObject:app];
+            }
+        }
+    }
+    Class mgrCls = objc_getClass("BRApplianceManager");
+    if (mgrCls && [mgrCls respondsToSelector:@selector(singleton)]) {
+        id mgr = [mgrCls performSelector:@selector(singleton)];
+        if (mgr && [mgr respondsToSelector:@selector(appliances)]) {
+            NSArray *mgrApps = [mgr performSelector:@selector(appliances)];
+            for (id app in mgrApps) {
+                if (isAllowedAppliance(app) && ![combined containsObject:app]) {
+                    [combined addObject:app];
+                }
+            }
+        }
+    }
+    orig_setTopShelfAppliances(self, _cmd, filterAppliances(combined));
 }
 
 static NSArray *hooked_arrangedAppliances(id self, SEL _cmd) {

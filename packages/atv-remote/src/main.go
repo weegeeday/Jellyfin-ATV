@@ -727,8 +727,35 @@ func (c *CompanionConn) handlePairSetup(dict map[string]interface{}) error {
 			bridgeHidePIN()
 			c.pinVisible = false
 		}
-		log.Printf("[%s] Pair-Setup M6 sent -> pairing complete!", c.conn.RemoteAddr())
-		return c.sendFrame(FramePSNext, map[string]interface{}{"_pd": respTLV})
+		if err := c.sendFrame(FramePSNext, map[string]interface{}{"_pd": respTLV}); err != nil {
+			return err
+		}
+
+		// iOS immediately switches to encrypted OPACK on the same TCP connection after Pair-Setup M6,
+		// deriving transport keys from the SRP session key with the same HKDF labels as Pair-Verify.
+		psOutKey, err := hkdfSHA512(c.srp.SessionKey(), "", "ServerEncrypt-main")
+		if err != nil {
+			return err
+		}
+		psInKey, err := hkdfSHA512(c.srp.SessionKey(), "", "ClientEncrypt-main")
+		if err != nil {
+			return err
+		}
+		outC, err := chacha20poly1305.New(psOutKey)
+		if err != nil {
+			return err
+		}
+		inC, err := chacha20poly1305.New(psInKey)
+		if err != nil {
+			return err
+		}
+		c.outCipher = outC
+		c.inCipher = inC
+		c.outCounter = 0
+		c.inCounter = 0
+		c.encrypted = true
+		log.Printf("[%s] Pair-Setup M6 sent -> pairing complete, transport encryption ENABLED!", c.conn.RemoteAddr())
+		return nil
 
 	default:
 		return fmt.Errorf("unexpected pair-setup seq %d", seq[0])

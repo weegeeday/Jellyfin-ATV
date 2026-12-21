@@ -20,7 +20,9 @@ static NSString *const kJFBundleDir = @"/Applications/AppleTV.app/Appliances/Jel
     if ([view respondsToSelector:@selector(productImage)]) {
         id prodImg = [view productImage];
         if (prodImg && [prodImg respondsToSelector:@selector(setImage:)]) {
-            id img = [BRCLS(BRImage) imageWithPath:imgPath];
+            id imgCls = BRCLS(BRImage);
+            if (!imgCls) imgCls = BRCLS(ATVImage);
+            id img = imgCls ? [imgCls imageWithPath:imgPath] : nil;
             if (img) [prodImg performSelector:@selector(setImage:) withObject:img];
         }
     }
