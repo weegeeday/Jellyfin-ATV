@@ -83,6 +83,8 @@ static void ATVOtaBlockInit(void) {
         if (directorCls) {
             MSHookMessageEx(directorCls, @selector(startManualUpdateCheck:), (IMP)noop_void_bool, (IMP *)&orig_startManualUpdateCheck);
             MSHookMessageEx(directorCls, @selector(startAutomaticUpdateCheck), (IMP)noop_void, (IMP *)&orig_startAutomaticUpdateCheck);
+            MSHookMessageEx(directorCls, @selector(startBackgroundUpdateCheck), (IMP)noop_void, NULL);
+            MSHookMessageEx(directorCls, @selector(startUpdateCheckForAutoApply), (IMP)noop_void, NULL);
             MSHookMessageEx(directorCls, @selector(startDownloadAndApply), (IMP)noop_void, (IMP *)&orig_startDownloadAndApply);
             MSHookMessageEx(directorCls, @selector(_showDownloadAndApplyConfirmationDialog:), (IMP)noop_void_bool, (IMP *)&orig_showDownloadDialog);
         }

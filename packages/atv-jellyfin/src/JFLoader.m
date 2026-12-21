@@ -9,8 +9,10 @@
 static void (*orig_loadAppliances)(id, SEL) = NULL;
 static void (*orig_privLoadAppliances)(id, SEL) = NULL;
 static id (*orig_imageForAppliance)(id, SEL, id) = NULL;
+static id (*orig_iconForAppliance)(id, SEL, id) = NULL;
 static id (*orig_arrangedAppliances)(id, SEL) = NULL;
 static void (*orig_pushForAppOrMerch)(id, SEL, id) = NULL;
+static void (*orig_pushForApp)(id, SEL, id) = NULL;
 
 static NSString *const kJFBundlePath = @"/Applications/AppleTV.app/Appliances/Jellyfin.frappliance";
 static id gJFAppliance = nil;
@@ -109,6 +111,38 @@ static void hooked_pushForAppOrMerch(id self, SEL _cmd, id appOrMerch) {
     orig_pushForAppOrMerch(self, _cmd, appOrMerch);
 }
 
+static id hooked_iconForAppliance(id self, SEL _cmd, id appliance) {
+    if (appliance && [appliance respondsToSelector:@selector(applianceInfo)]) {
+        id info = [appliance performSelector:@selector(applianceInfo)];
+        if (info && [info respondsToSelector:@selector(key)]) {
+            NSString *key = [info performSelector:@selector(key)];
+            if ([key isEqualToString:@"com.custom.atv.jellyfin"]) {
+                id img = [BRCLS(BRImage) imageWithPath:[kJFBundlePath stringByAppendingPathComponent:@"AppIcon@720.png"]];
+                if (img) return img;
+            }
+        }
+    }
+    return orig_iconForAppliance ? orig_iconForAppliance(self, _cmd, appliance) : nil;
+}
+
+static void hooked_pushForApp(id self, SEL _cmd, id appOrMerch) {
+    if (appOrMerch && [appOrMerch respondsToSelector:@selector(applianceInfo)]) {
+        id info = [appOrMerch performSelector:@selector(applianceInfo)];
+        if (info && [info respondsToSelector:@selector(key)]) {
+            NSString *key = [info performSelector:@selector(key)];
+            if ([key isEqualToString:@"com.custom.atv.jellyfin"]) {
+                id vc = JFCreateHomeController();
+                id stack = [self performSelector:@selector(stack)];
+                if (vc && stack) {
+                    [stack performSelector:@selector(pushController:) withObject:vc];
+                    return;
+                }
+            }
+        }
+    }
+    if (orig_pushForApp) orig_pushForApp(self, _cmd, appOrMerch);
+}
+
 __attribute__((constructor))
 static void ATVJellyfinLoaderInit(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -120,8 +154,18 @@ static void ATVJellyfinLoaderInit(void) {
     }
     Class mmCls = objc_getClass("ATVMainMenuController");
     if (mmCls) {
-        MSHookMessageEx(mmCls, @selector(_imageForAppliance:), (IMP)hooked_imageForAppliance, (IMP *)&orig_imageForAppliance);
-        MSHookMessageEx(mmCls, @selector(_pushControllerForApplianceOrMerchant:), (IMP)hooked_pushForAppOrMerch, (IMP *)&orig_pushForAppOrMerch);
+        if (class_getInstanceMethod(mmCls, @selector(_imageForAppliance:))) {
+            MSHookMessageEx(mmCls, @selector(_imageForAppliance:), (IMP)hooked_imageForAppliance, (IMP *)&orig_imageForAppliance);
+        }
+        if (class_getInstanceMethod(mmCls, @selector(_iconForAppliance:))) {
+            MSHookMessageEx(mmCls, @selector(_iconForAppliance:), (IMP)hooked_iconForAppliance, (IMP *)&orig_iconForAppliance);
+        }
+        if (class_getInstanceMethod(mmCls, @selector(_pushControllerForApplianceOrMerchant:))) {
+            MSHookMessageEx(mmCls, @selector(_pushControllerForApplianceOrMerchant:), (IMP)hooked_pushForAppOrMerch, (IMP *)&orig_pushForAppOrMerch);
+        }
+        if (class_getInstanceMethod(mmCls, @selector(_pushControllerForAppliance:))) {
+            MSHookMessageEx(mmCls, @selector(_pushControllerForAppliance:), (IMP)hooked_pushForApp, (IMP *)&orig_pushForApp);
+        }
     }
     [pool drain];
 }

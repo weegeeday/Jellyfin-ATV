@@ -986,6 +986,10 @@ static NSString *JFListCacheKey(NSDictionary *st) {
     [self _search:query];
 }
 
+- (void)_startSearchWithSearchString:(NSString *)query {
+    [self _search:query];
+}
+
 - (long)numberOfSectionsInList:(id)list {
     (void)list;
     return 1;

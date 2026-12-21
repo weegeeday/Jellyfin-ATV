@@ -5,6 +5,8 @@
 
 static void (*orig_setInternetMerchants)(id, SEL, NSArray *) = NULL;
 static void (*orig_setAppliances)(id, SEL, NSArray *) = NULL;
+static void (*orig_setOtherAppliances)(id, SEL, NSArray *) = NULL;
+static void (*orig_setTopShelfAppliances)(id, SEL, NSArray *) = NULL;
 static NSArray *(*orig_arrangedAppliances)(id, SEL) = NULL;
 static NSArray *(*orig_settingsLoadCategories)(id, SEL) = NULL;
 static id (*orig_settingsControllerForId)(id, SEL, id, id) = NULL;
@@ -84,6 +86,14 @@ static void hooked_setInternetMerchants(id self, SEL _cmd, NSArray *merchants) {
 
 static void hooked_setAppliances(id self, SEL _cmd, NSArray *appliances) {
     orig_setAppliances(self, _cmd, filterAppliances(appliances));
+}
+
+static void hooked_setOtherAppliances(id self, SEL _cmd, NSArray *appliances) {
+    orig_setOtherAppliances(self, _cmd, filterAppliances(appliances));
+}
+
+static void hooked_setTopShelfAppliances(id self, SEL _cmd, NSArray *appliances) {
+    orig_setTopShelfAppliances(self, _cmd, filterAppliances(appliances));
 }
 
 static NSArray *hooked_arrangedAppliances(id self, SEL _cmd) {
@@ -349,8 +359,18 @@ static void ATVHomeCleanerInit(void) {
 
     Class mainMenuCls = objc_getClass("ATVMainMenuController");
     if (mainMenuCls) {
-        MSHookMessageEx(mainMenuCls, @selector(setInternetMerchants:), (IMP)hooked_setInternetMerchants, (IMP *)&orig_setInternetMerchants);
-        MSHookMessageEx(mainMenuCls, @selector(setAppliances:), (IMP)hooked_setAppliances, (IMP *)&orig_setAppliances);
+        if (class_getInstanceMethod(mainMenuCls, @selector(setInternetMerchants:))) {
+            MSHookMessageEx(mainMenuCls, @selector(setInternetMerchants:), (IMP)hooked_setInternetMerchants, (IMP *)&orig_setInternetMerchants);
+        }
+        if (class_getInstanceMethod(mainMenuCls, @selector(setAppliances:))) {
+            MSHookMessageEx(mainMenuCls, @selector(setAppliances:), (IMP)hooked_setAppliances, (IMP *)&orig_setAppliances);
+        }
+        if (class_getInstanceMethod(mainMenuCls, @selector(setOtherAppliances:))) {
+            MSHookMessageEx(mainMenuCls, @selector(setOtherAppliances:), (IMP)hooked_setOtherAppliances, (IMP *)&orig_setOtherAppliances);
+        }
+        if (class_getInstanceMethod(mainMenuCls, @selector(setTopShelfAppliances:))) {
+            MSHookMessageEx(mainMenuCls, @selector(setTopShelfAppliances:), (IMP)hooked_setTopShelfAppliances, (IMP *)&orig_setTopShelfAppliances);
+        }
     }
 
     Class mgrCls = objc_getClass("BRApplianceManager");
