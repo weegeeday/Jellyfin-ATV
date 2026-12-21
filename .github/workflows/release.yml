@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build-release:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,7 +24,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential curl git tar xz-utils dpkg-dev fakeroot
+          sudo apt-get install -y build-essential curl git tar xz-utils dpkg-dev fakeroot libtinfo5 libxml2
 
       - name: Install Go 1.14.15 (iOS 6/8 ARMv7 compatible)
         run: |
