@@ -92,14 +92,123 @@ static NSArray *hooked_arrangedAppliances(id self, SEL _cmd) {
 
 #pragma mark - Settings Cleanup (Remove iTunes Store & Computers, Promote Wi-Fi)
 
-static NSString *const kCustomWiFiCategoryID = @"com.custom.settings.wifi";
+static NSString *const kCustomWiFiCategoryID   = @"com.custom.settings.wifi";
+static NSString *const kCustomUpdateCategoryID = @"com.custom.settings.github_update";
+
+static NSDictionary *readUpdaterStatus(void) {
+    NSData *d = [NSData dataWithContentsOfFile:@"/var/run/atv-updater.status"];
+    if (!d) return nil;
+    id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+    return [obj isKindOfClass:[NSDictionary class]] ? (NSDictionary *)obj : nil;
+}
+
+static NSString *readInstalledUpdaterVersion(void) {
+    NSString *s = [NSString stringWithContentsOfFile:@"/etc/atv-updater/version" encoding:NSUTF8StringEncoding error:nil];
+    s = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return ([s length] > 0) ? s : @"not installed";
+}
+
+@interface ATVUpdateStatusHelper : NSObject {
+    id _alert;
+    NSTimer *_timer;
+    int _ticks;
+}
+- (id)initWithAlert:(id)alert;
+@end
+
+@implementation ATVUpdateStatusHelper
+- (id)initWithAlert:(id)alert {
+    self = [super init];
+    if (self) {
+        _alert = [alert retain];
+        _ticks = 0;
+        _timer = [[NSTimer scheduledTimerWithTimeInterval:1.0
+                                                   target:self
+                                                 selector:@selector(poll:)
+                                                 userInfo:nil
+                                                  repeats:YES] retain];
+    }
+    return self;
+}
+- (void)stop {
+    [_timer invalidate];
+    [_timer release];
+    _timer = nil;
+    [_alert release];
+    _alert = nil;
+}
+- (void)poll:(NSTimer *)t {
+    (void)t;
+    _ticks++;
+    if (!_alert || _ticks > 90) {
+        [self stop];
+        return;
+    }
+    Class stackMgrCls = objc_getClass("BRApplicationStackManager");
+    if (stackMgrCls) {
+        id mgr = ((id (*)(id, SEL))objc_msgSend)(stackMgrCls, sel_registerName("singleton"));
+        id stack = mgr ? ((id (*)(id, SEL))objc_msgSend)(mgr, sel_registerName("stack")) : nil;
+        id top = stack ? ((id (*)(id, SEL))objc_msgSend)(stack, sel_registerName("peekController")) : nil;
+        if (top != _alert && _ticks > 2) {
+            [self stop];
+            return;
+        }
+    }
+
+    NSDictionary *st = readUpdaterStatus();
+    if (!st) return;
+    NSString *state = [st objectForKey:@"state"] ?: @"";
+    NSString *inst  = [st objectForKey:@"installed_version"] ?: readInstalledUpdaterVersion();
+    NSString *lat   = [st objectForKey:@"latest_version"] ?: @"";
+    NSString *err   = [st objectForKey:@"error"] ?: @"";
+
+    NSString *primary = nil;
+    NSString *secondary = nil;
+    BOOL done = NO;
+
+    if ([state isEqualToString:@"checking"]) {
+        primary = @"Checking GitHub Releases...";
+        secondary = [NSString stringWithFormat:@"Installed: %@", inst];
+    } else if ([state isEqualToString:@"downloading"]) {
+        primary = [NSString stringWithFormat:@"Downloading %@...", lat];
+        secondary = @"Please wait, do not unplug power.";
+    } else if ([state isEqualToString:@"installing"]) {
+        primary = [NSString stringWithFormat:@"Installing %@...", lat];
+        secondary = @"Apple TV will reload automatically when done.";
+    } else if ([state isEqualToString:@"up_to_date"]) {
+        primary = [NSString stringWithFormat:@"Up to Date (%@)", ([lat length] > 0 ? lat : inst)];
+        secondary = @"Press Menu to go back.";
+        done = YES;
+    } else if ([state isEqualToString:@"error"]) {
+        primary = @"Update Check Failed";
+        secondary = ([err length] > 0) ? err : @"Could not reach GitHub Releases.";
+        done = YES;
+    }
+
+    if (primary && [_alert respondsToSelector:sel_registerName("setPrimaryText:")]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(_alert, sel_registerName("setPrimaryText:"), primary);
+    }
+    if (secondary && [_alert respondsToSelector:sel_registerName("setSecondaryText:")]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(_alert, sel_registerName("setSecondaryText:"), secondary);
+    }
+    if (done) {
+        [self stop];
+    }
+}
+- (void)dealloc {
+    [self stop];
+    [super dealloc];
+}
+@end
+
+static ATVUpdateStatusHelper *gUpdateHelper = nil;
 
 static NSArray *hooked_settingsLoadCategories(id self, SEL _cmd) {
     NSArray *cats = orig_settingsLoadCategories(self, _cmd);
     if (!cats) return nil;
     NSMutableArray *kept = [NSMutableArray array];
 
-    // Add top-level Wi-Fi shortcut first on the Settings main page
+    // Add top-level Wi-Fi & Check for GitHub Release shortcuts on the Settings main page
     Class catCls = objc_getClass("BRApplianceCategory");
     if (catCls && [catCls respondsToSelector:@selector(categoryWithName:identifier:preferredOrder:)]) {
         id wifiCat = ((id (*)(id, SEL, id, id, float))objc_msgSend)(
@@ -107,9 +216,18 @@ static NSArray *hooked_settingsLoadCategories(id self, SEL _cmd) {
             @selector(categoryWithName:identifier:preferredOrder:),
             @"Wi-Fi",
             kCustomWiFiCategoryID,
-            -1.0f);
+            -2.0f);
         if (wifiCat) {
             [kept addObject:wifiCat];
+        }
+        id updCat = ((id (*)(id, SEL, id, id, float))objc_msgSend)(
+            catCls,
+            @selector(categoryWithName:identifier:preferredOrder:),
+            @"Check for GitHub Release",
+            kCustomUpdateCategoryID,
+            -1.0f);
+        if (updCat) {
+            [kept addObject:updCat];
         }
     }
 
@@ -131,11 +249,33 @@ static NSArray *hooked_settingsLoadCategories(id self, SEL _cmd) {
 }
 
 static id hooked_settingsControllerForId(id self, SEL _cmd, id identifier, id args) {
-    if ([identifier isKindOfClass:[NSString class]] &&
-        [(NSString *)identifier isEqualToString:kCustomWiFiCategoryID]) {
-        Class netCls = objc_getClass("SettingsNetworkViewController");
-        if (netCls) {
-            return [[[netCls alloc] init] autorelease];
+    if ([identifier isKindOfClass:[NSString class]]) {
+        if ([(NSString *)identifier isEqualToString:kCustomWiFiCategoryID]) {
+            Class netCls = objc_getClass("SettingsNetworkViewController");
+            if (netCls) {
+                return [[[netCls alloc] init] autorelease];
+            }
+        } else if ([(NSString *)identifier isEqualToString:kCustomUpdateCategoryID]) {
+            // Trigger root atv-updater daemon via /tmp/atv-updater.cmd
+            [@"update\n" writeToFile:@"/tmp/atv-updater.cmd" atomically:YES encoding:NSUTF8StringEncoding error:nil];
+
+            Class alertCls = objc_getClass("BRAlertController");
+            if (alertCls) {
+                NSString *inst = readInstalledUpdaterVersion();
+                id alert = ((id (*)(id, SEL, int, id, id, id))objc_msgSend)(
+                    alertCls,
+                    sel_registerName("alertOfType:titled:primaryText:secondaryText:"),
+                    0,
+                    @"GitHub Release Updater",
+                    @"Checking GitHub Releases...",
+                    [NSString stringWithFormat:@"Installed: %@", inst]);
+                if (alert) {
+                    [gUpdateHelper stop];
+                    [gUpdateHelper release];
+                    gUpdateHelper = [[ATVUpdateStatusHelper alloc] initWithAlert:alert];
+                    return alert;
+                }
+            }
         }
     }
     return orig_settingsControllerForId(self, _cmd, identifier, args);

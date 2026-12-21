@@ -7,13 +7,14 @@
 	<key>ProgramArguments</key>
 	<array>
 		<string>/usr/sbin/atv-updater</string>
+		<string>-daemon</string>
 		<string>-delay</string>
 		<string>45</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
-	<key>StartInterval</key>
-	<integer>21600</integer>
+	<key>KeepAlive</key>
+	<true/>
 	<key>StandardOutPath</key>
 	<string>/var/log/atv-updater.log</string>
 	<key>StandardErrorPath</key>

@@ -23,6 +23,7 @@ const (
 	versionFile = "/etc/atv-updater/version"
 	statusFile  = "/var/run/atv-updater.status"
 	lockFile    = "/var/run/atv-updater.lock"
+	cmdFile     = "/tmp/atv-updater.cmd"
 	tmpDir      = "/tmp/atv-updater"
 )
 
@@ -195,20 +196,18 @@ func acquireLock() bool {
 	return true
 }
 
-func main() {
-	checkOnly := flag.Bool("check", false, "Only check for updates without installing")
-	force := flag.Bool("force", false, "Install latest release even if version matches")
-	bootDelay := flag.Int("delay", 0, "Seconds to wait before checking (for boot launchd)")
-	flag.Parse()
-
-	log.SetFlags(log.LstdFlags)
-
-	if *bootDelay > 0 {
-		time.Sleep(time.Duration(*bootDelay) * time.Second)
+func checkCmdFile() string {
+	raw, err := ioutil.ReadFile(cmdFile)
+	if err != nil {
+		return ""
 	}
+	_ = os.Remove(cmdFile)
+	return strings.TrimSpace(strings.ToLower(string(raw)))
+}
 
+func runUpdateCycle(checkOnly, force bool) {
 	if !acquireLock() {
-		log.Printf("Another atv-updater instance is running; exiting")
+		log.Printf("Another atv-updater run is active; skipping")
 		return
 	}
 	defer os.Remove(lockFile)
@@ -227,12 +226,12 @@ func main() {
 
 	log.Printf("Installed=%s Latest=%s (%d assets)", installed, rel.TagName, len(rel.Assets))
 
-	if !*force && rel.TagName == installed {
+	if !force && rel.TagName == installed {
 		writeStatus(Status{State: "up_to_date", InstalledVersion: installed, LatestVersion: rel.TagName})
 		return
 	}
 
-	if *checkOnly || !cfg.AutoInstall {
+	if checkOnly || !cfg.AutoInstall {
 		writeStatus(Status{State: "update_available", InstalledVersion: installed, LatestVersion: rel.TagName})
 		return
 	}
@@ -288,4 +287,48 @@ func main() {
 	writeInstalledVersion(rel.TagName)
 	writeStatus(Status{State: "up_to_date", InstalledVersion: rel.TagName, LatestVersion: rel.TagName})
 	log.Printf("Successfully updated to %s!", rel.TagName)
+}
+
+func main() {
+	checkOnly := flag.Bool("check", false, "Only check for updates without installing")
+	force := flag.Bool("force", false, "Install latest release even if version matches")
+	daemon := flag.Bool("daemon", false, "Run continuously, checking every 6h and watching /tmp/atv-updater.cmd")
+	bootDelay := flag.Int("delay", 0, "Seconds to wait before initial check")
+	flag.Parse()
+
+	log.SetFlags(log.LstdFlags)
+
+	if !*daemon {
+		if *bootDelay > 0 {
+			time.Sleep(time.Duration(*bootDelay) * time.Second)
+		}
+		runUpdateCycle(*checkOnly, *force)
+		return
+	}
+
+	log.Printf("atv-updater daemon started (delay=%ds)", *bootDelay)
+	writeStatus(Status{State: "idle", InstalledVersion: readInstalledVersion()})
+
+	lastCheck := time.Now().Add(-6*time.Hour + time.Duration(*bootDelay)*time.Second)
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+
+	for range ticker.C {
+		switch checkCmdFile() {
+		case "update", "check":
+			log.Printf("On-demand update triggered from Settings")
+			runUpdateCycle(false, false)
+			lastCheck = time.Now()
+			continue
+		case "force":
+			log.Printf("Force update triggered")
+			runUpdateCycle(false, true)
+			lastCheck = time.Now()
+			continue
+		}
+		if time.Since(lastCheck) >= 6*time.Hour {
+			runUpdateCycle(false, false)
+			lastCheck = time.Now()
+		}
+	}
 }
