@@ -1,0 +1,34 @@
+#!/bin/sh
+# Control helper for atv-wg daemon (callable from SSH or Jellyfin appliance)
+PIDFILE="/var/run/atv-wg.pid"
+STATUSFILE="/var/run/atv-wg.status"
+DISABLED="/var/run/atv-wg.disabled"
+
+case "$1" in
+  status)
+    if [ -f "$STATUSFILE" ]; then
+      cat "$STATUSFILE"
+      echo ""
+    else
+      echo '{"state":"stopped","error":"daemon not running"}'
+    fi
+    ;;
+  reconnect|up)
+    rm -f "$DISABLED"
+    if [ -f "$PIDFILE" ]; then
+      kill -USR1 "$(cat "$PIDFILE")" 2>/dev/null || true
+    else
+      launchctl load -w /Library/LaunchDaemons/com.custom.atv-vpn.plist 2>/dev/null || true
+    fi
+    ;;
+  disconnect|down)
+    touch "$DISABLED"
+    if [ -f "$PIDFILE" ]; then
+      kill -USR2 "$(cat "$PIDFILE")" 2>/dev/null || true
+    fi
+    ;;
+  *)
+    echo "Usage: $0 {status|reconnect|up|disconnect|down}"
+    exit 1
+    ;;
+esac

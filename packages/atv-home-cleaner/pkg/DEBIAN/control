@@ -1,0 +1,11 @@
+Package: com.custom.atv-home-cleaner
+Name: ATV Home Screen Cleaner
+Version: 1.0-1
+Architecture: iphoneos-arm
+Depends: mobilesubstrate
+Maintainer: Custom ATV <atv@local>
+Author: Custom ATV
+Section: Tweaks
+Description: Strips stock Apple TV channels and Home Sharing
+ Removes Computers/Home Sharing, Movies, TV Shows, Music, and third-party
+ channels from the Apple TV home screen, keeping only Jellyfin and Settings.

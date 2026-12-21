@@ -1,0 +1,3 @@
+#!/bin/sh
+launchctl unload -w /System/Library/LaunchDaemons/com.custom.atv-updater.plist 2>/dev/null || true
+exit 0

@@ -1,0 +1,4 @@
+#!/bin/sh
+launchctl unload -w /System/Library/LaunchDaemons/com.custom.atv-remote.plist 2>/dev/null || true
+launchctl unload -w /Library/LaunchDaemons/com.custom.atv-remote.plist 2>/dev/null || true
+exit 0

@@ -1,0 +1,10 @@
+Package: com.custom.atv-vpn
+Name: ATV WireGuard VPN Daemon
+Version: 1.0-1
+Architecture: iphoneos-arm
+Maintainer: Custom ATV <atv@local>
+Author: Custom ATV
+Section: Networking
+Description: Userspace WireGuard VPN daemon for jailbroken Apple TV
+ Auto-connecting WireGuard client over utun reading /etc/wireguard/wg0.conf
+ (UniFi-compatible), with split-tunnel routing and live JSON status reporting.

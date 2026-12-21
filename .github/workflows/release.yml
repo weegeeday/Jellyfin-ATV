@@ -1,0 +1,101 @@
+name: Build & Release Apple TV Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl git tar xz-utils dpkg-dev fakeroot
+
+      - name: Install Go 1.14.15 (iOS 6/8 ARMv7 compatible)
+        run: |
+          mkdir -p "$HOME/go114"
+          curl -fsSL https://go.dev/dl/go1.14.15.linux-amd64.tar.gz | tar -xz -C "$HOME/go114"
+          "$HOME/go114/go/bin/go" version
+
+      - name: Install Theos, Linux iOS toolchain, and iPhoneOS 10.3 SDK
+        run: |
+          git clone --depth=1 --recursive https://github.com/theos/theos.git "$HOME/theos"
+          mkdir -p "$HOME/theos/toolchain/linux/iphone"
+          TOOLCHAIN_URL=$(curl -fsSL https://api.github.com/repos/theos/toolchains/releases/latest \
+            | grep -o 'https://[^"]*iOS-toolchain-linux[^"]*\.tar\.xz' | head -n 1)
+          echo "Downloading toolchain: $TOOLCHAIN_URL"
+          curl -fsSL "$TOOLCHAIN_URL" | tar -xJ -C "$HOME/theos/toolchain/linux/iphone" --strip-components=1 || \
+            curl -fsSL "$TOOLCHAIN_URL" | tar -xJ -C "$HOME/theos/toolchain/linux/iphone"
+          mkdir -p "$HOME/theos/sdks"
+          curl -fsSL https://github.com/theos/sdks/archive/refs/heads/master.tar.gz \
+            | tar -xz --strip-components=1 -C "$HOME/theos/sdks" "sdks-master/iPhoneOS10.3.sdk"
+          ls -la "$HOME/theos/toolchain/linux/iphone/bin/clang" "$HOME/theos/sdks/iPhoneOS10.3.sdk"
+
+      - name: Determine release tag & version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Building release $TAG (deb version $VER)"
+
+      - name: Build & package all .deb files
+        env:
+          THEOS: ${{ runner.home }}/theos
+          GO114: ${{ runner.home }}/go114/go/bin/go
+          VER: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p dist
+          LDID="$THEOS/toolchain/linux/iphone/bin/ldid"
+          PKGS="atv-ota-block atv-vpn atv-home-cleaner atv-jellyfin atv-remote atv-updater"
+
+          for p in $PKGS; do
+            echo "=== Building $p ==="
+            make -C "packages/$p" TARGET_IOS=6.0 clean all
+
+            # Stamp version & fix permissions/line endings
+            sed -i "s/^Version:.*/Version: ${VER}/" "packages/$p/pkg/DEBIAN/control"
+            for f in "packages/$p/pkg/DEBIAN/control" "packages/$p/pkg/DEBIAN/postinst" "packages/$p/pkg/DEBIAN/prerm"; do
+              [ -f "$f" ] && sed -i 's/\r$//' "$f"
+            done
+            chmod 0755 "packages/$p/pkg/DEBIAN/postinst" "packages/$p/pkg/DEBIAN/prerm" 2>/dev/null || true
+
+            # Pseudo-sign Mach-O binaries
+            find "packages/$p/pkg" -type f \( -name '*.dylib' -o -path '*/usr/sbin/*' \) | while read -r bin; do
+              chmod 0755 "$bin"
+              "$LDID" -S "$bin"
+            done
+
+            PKG_ID=$(awk -F': ' '/^Package:/{print $2}' "packages/$p/pkg/DEBIAN/control" | tr -d '\r')
+            fakeroot dpkg-deb -Zgzip -b "packages/$p/pkg" "dist/${PKG_ID}_${VER}_iphoneos-arm.deb"
+          done
+
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Jellyfin-ATV ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true
+          files: dist/*.deb

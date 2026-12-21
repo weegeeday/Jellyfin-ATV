@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+launchctl unload -w /System/Library/LaunchDaemons/com.custom.atv-vpn.plist 2>/dev/null || true
+launchctl unload -w /Library/LaunchDaemons/com.custom.atv-vpn.plist 2>/dev/null || true
+rm -f /var/run/atv-wg.status /var/run/atv-wg.pid
+exit 0

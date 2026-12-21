@@ -1,0 +1,12 @@
+Package: com.custom.atv-jellyfin
+Name: Jellyfin for Apple TV
+Version: 1.0-1
+Architecture: iphoneos-arm
+Depends: mobilesubstrate, beigelist
+Maintainer: Custom ATV <atv@local>
+Author: Custom ATV
+Section: Multimedia
+Description: Native BackRow Jellyfin client appliance for jailbroken Apple TV
+ Supports Quick Connect & password login, Movies/TV Shows libraries,
+ Continue Watching, Next Up, Search, Audio/Subtitle track selection,
+ Direct Play + HLS transcoding, and live WireGuard VPN status/controls.

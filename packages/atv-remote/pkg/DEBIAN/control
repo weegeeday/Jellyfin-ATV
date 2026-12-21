@@ -1,0 +1,9 @@
+Package: com.custom.atv-remote
+Name: ATV Control Center Remote
+Version: 1.0-1
+Architecture: iphoneos-arm
+Description: iOS Control Center Apple TV Remote (Companion Link + HAP) daemon and BREvent bridge for Apple TV 2/3.
+Maintainer: Custom
+Author: Custom
+Section: System
+Depends: mobilesubstrate

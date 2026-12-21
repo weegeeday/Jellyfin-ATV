@@ -1,0 +1,23 @@
+#!/bin/sh
+set -e
+
+HOSTS="/etc/hosts"
+MARKER_BEGIN="# BEGIN ATV-OTA-BLOCK"
+MARKER_END="# END ATV-OTA-BLOCK"
+
+if grep -q "$MARKER_BEGIN" "$HOSTS" 2>/dev/null; then
+  awk -v b="$MARKER_BEGIN" -v e="$MARKER_END" '
+    $0 == b { skip=1; next }
+    $0 == e { skip=0; next }
+    !skip { print }
+  ' "$HOSTS" > "${HOSTS}.tmp" && mv "${HOSTS}.tmp" "$HOSTS"
+fi
+
+for d in com.apple.OTACrashCopier.plist com.apple.OTATaskingAgent.plist com.apple.mobileassetd.plist; do
+  if [ -f "/System/Library/LaunchDaemons/$d" ]; then
+    launchctl load -w "/System/Library/LaunchDaemons/$d" 2>/dev/null || true
+  fi
+done
+
+killall AppleTV 2>/dev/null || true
+exit 0

@@ -1,0 +1,8 @@
+Package: com.custom.atv-updater
+Name: ATV GitHub Auto-Updater
+Version: 1.0-1
+Architecture: iphoneos-arm
+Description: Automatically checks GitHub Releases (weegeeday/Jellyfin-ATV) and installs updated .deb packages on Apple TV 2/3.
+Maintainer: Custom
+Author: Custom
+Section: System

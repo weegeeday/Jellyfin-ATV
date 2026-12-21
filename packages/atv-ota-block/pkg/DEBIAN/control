@@ -1,0 +1,11 @@
+Package: com.custom.atv-ota-block
+Name: ATV OTA Update Blocker
+Version: 1.0-1
+Architecture: iphoneos-arm
+Depends: mobilesubstrate
+Maintainer: Custom ATV <atv@local>
+Author: Custom ATV
+Section: System
+Description: 3-layer Apple TV software update blocker
+ Blocks Apple OTA domains in /etc/hosts, disables OTA LaunchDaemons,
+ and hooks ATVSWUpdateDirector/SettingsGeneralViewController via MobileSubstrate.

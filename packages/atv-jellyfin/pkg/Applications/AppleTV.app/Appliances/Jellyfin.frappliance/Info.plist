@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>English</string>
+	<key>CFBundleDisplayName</key>
+	<string>Jellyfin</string>
+	<key>CFBundleExecutable</key>
+	<string>Jellyfin</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.custom.atv.jellyfin</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Jellyfin</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1.0</string>
+	<key>NSPrincipalClass</key>
+	<string>JFAppliance</string>
+	<key>FRApplianceIdentifier</key>
+	<string>com.custom.atv.jellyfin</string>
+	<key>FRApplianceName</key>
+	<string>Jellyfin</string>
+	<key>FRAppliancePrimaryAppliance</key>
+	<true/>
+	<key>FRAppliancePreferedOrderValue</key>
+	<real>0</real>
+	<key>FRApplianceSupportedMediaTypes</key>
+	<array>
+		<string>video</string>
+		<string>movie</string>
+		<string>tvshow</string>
+	</array>
+	<key>FRApplianceRequiredRemoteMediaTypes</key>
+	<array/>
+</dict>
+</plist>

@@ -1,0 +1,13 @@
+# Copy your UniFi WireGuard client config to /etc/wireguard/wg0.conf
+# (chmod 600 /etc/wireguard/wg0.conf) then run: atv-vpn-ctl reconnect
+[Interface]
+PrivateKey = REPLACE_WITH_CLIENT_PRIVATE_KEY
+Address = 10.10.10.2/32
+DNS = 10.10.10.1
+MTU = 1380
+
+[Peer]
+PublicKey = REPLACE_WITH_UNIFI_SERVER_PUBLIC_KEY
+Endpoint = your-home-ddns.example.com:51820
+AllowedIPs = 10.10.10.0/24, 192.168.50.0/24
+PersistentKeepalive = 25

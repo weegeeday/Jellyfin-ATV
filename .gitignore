@@ -1,0 +1,25 @@
+# Secrets & device-specific configs (NEVER commit)
+*.conf
+*.key
+*.pem
+identity.json
+clients.json
+jellyfin-atv.plist
+wg0.conf
+
+# Build artifacts & compiled binaries (built by GitHub Actions)
+dist/
+*.deb
+*.dylib
+*.o
+packages/atv-vpn/pkg/usr/sbin/atv-wg
+packages/atv-remote/pkg/usr/sbin/atv-remote
+packages/atv-updater/pkg/usr/sbin/atv-updater
+
+# Personal local notes & temporary files
+APPLETV-JAILBREAK-NOTES.md
+APPLETV2-JAILBREAK-NOTES.md
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
