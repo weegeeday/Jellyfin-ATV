@@ -7,11 +7,17 @@ chown root:wheel "/System/Library/LaunchDaemons/$PLIST"
 chmod 0644 "/System/Library/LaunchDaemons/$PLIST"
 launchctl unload "/System/Library/LaunchDaemons/$PLIST" 2>/dev/null || true
 launchctl unload "/Library/LaunchDaemons/$PLIST" 2>/dev/null || true
-if ! launchctl load -w "/System/Library/LaunchDaemons/$PLIST" 2>/dev/null; then
-  mkdir -p /Library/LaunchDaemons
-  cp "/System/Library/LaunchDaemons/$PLIST" "/Library/LaunchDaemons/$PLIST"
-  chown root:wheel "/Library/LaunchDaemons/$PLIST"
-  chmod 0644 "/Library/LaunchDaemons/$PLIST"
-  launchctl load -w "/Library/LaunchDaemons/$PLIST"
-fi
+case "$(uname -r)" in
+  13.*)
+    rm -f "/Library/LaunchDaemons/$PLIST"
+    launchctl load -w "/System/Library/LaunchDaemons/$PLIST"
+    ;;
+  *)
+    mkdir -p /Library/LaunchDaemons
+    cp "/System/Library/LaunchDaemons/$PLIST" "/Library/LaunchDaemons/$PLIST"
+    chown root:wheel "/Library/LaunchDaemons/$PLIST"
+    chmod 0644 "/Library/LaunchDaemons/$PLIST"
+    launchctl load -w "/Library/LaunchDaemons/$PLIST"
+    ;;
+esac
 exit 0
