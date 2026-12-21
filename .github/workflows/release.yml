@@ -57,7 +57,7 @@ jobs:
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "Building release $TAG (deb version $VER)"
 
-      - name: Build & package all .deb files
+      - name: Build & package all .deb files (ATV2 iOS 6 + ATV3 iOS 8)
         env:
           VER: ${{ steps.meta.outputs.version }}
         run: |
@@ -67,25 +67,31 @@ jobs:
           LDID="$THEOS/toolchain/linux/iphone/bin/ldid"
           PKGS="atv-ota-block atv-vpn atv-home-cleaner atv-jellyfin atv-remote atv-updater"
 
-          for p in $PKGS; do
-            echo "=== Building $p ==="
-            make -C "packages/$p" TARGET_IOS=6.0 clean all
+          for TARGET_PAIR in "atv2:6.0" "atv3:8.0"; do
+            DEV="${TARGET_PAIR%%:*}"
+            IOS="${TARGET_PAIR##*:}"
+            echo "================ Target: $DEV (iOS $IOS) ================"
 
-            # Stamp version & fix permissions/line endings
-            sed -i "s/^Version:.*/Version: ${VER}/" "packages/$p/pkg/DEBIAN/control"
-            for f in "packages/$p/pkg/DEBIAN/control" "packages/$p/pkg/DEBIAN/postinst" "packages/$p/pkg/DEBIAN/prerm"; do
-              [ -f "$f" ] && sed -i 's/\r$//' "$f"
+            for p in $PKGS; do
+              echo "=== Building $p ($DEV / iOS $IOS) ==="
+              make -C "packages/$p" TARGET_IOS="$IOS" clean all
+
+              # Stamp version & fix permissions/line endings
+              sed -i "s/^Version:.*/Version: ${VER}/" "packages/$p/pkg/DEBIAN/control"
+              for f in "packages/$p/pkg/DEBIAN/control" "packages/$p/pkg/DEBIAN/postinst" "packages/$p/pkg/DEBIAN/prerm"; do
+                [ -f "$f" ] && sed -i 's/\r$//' "$f"
+              done
+              chmod 0755 "packages/$p/pkg/DEBIAN/postinst" "packages/$p/pkg/DEBIAN/prerm" 2>/dev/null || true
+
+              # Pseudo-sign Mach-O binaries
+              find "packages/$p/pkg" -type f \( -name '*.dylib' -o -path '*/usr/sbin/*' \) | while read -r bin; do
+                chmod 0755 "$bin"
+                "$LDID" -S "$bin"
+              done
+
+              PKG_ID=$(awk -F': ' '/^Package:/{print $2}' "packages/$p/pkg/DEBIAN/control" | tr -d '\r')
+              fakeroot dpkg-deb -Zgzip -b "packages/$p/pkg" "dist/${PKG_ID}_${VER}_${DEV}_iphoneos-arm.deb"
             done
-            chmod 0755 "packages/$p/pkg/DEBIAN/postinst" "packages/$p/pkg/DEBIAN/prerm" 2>/dev/null || true
-
-            # Pseudo-sign Mach-O binaries
-            find "packages/$p/pkg" -type f \( -name '*.dylib' -o -path '*/usr/sbin/*' \) | while read -r bin; do
-              chmod 0755 "$bin"
-              "$LDID" -S "$bin"
-            done
-
-            PKG_ID=$(awk -F': ' '/^Package:/{print $2}' "packages/$p/pkg/DEBIAN/control" | tr -d '\r')
-            fakeroot dpkg-deb -Zgzip -b "packages/$p/pkg" "dist/${PKG_ID}_${VER}_iphoneos-arm.deb"
           done
 
           ls -lh dist/

@@ -15,7 +15,7 @@ Turn a jailbroken **Apple TV 2** (iOS 6.1.4) or **Apple TV 3** (iOS 8.4.4) into 
 
 ## Install
 
-1. Download the `.deb` files from the [latest release](https://github.com/weegeeday/Jellyfin-ATV/releases/latest) (or build locally with `.\scripts\build-and-deploy-all.ps1`).
+1. Download the `.deb` files for your device (`*_atv2_*.deb` for Apple TV 2 / iOS 6.1.4, or `*_atv3_*.deb` for Apple TV 3 / iOS 8.4.4) from the [latest release](https://github.com/weegeeday/Jellyfin-ATV/releases/latest), or build locally with `.\scripts\build-and-deploy-all.ps1`.
 2. Copy them to your Apple TV and install:
    ```sh
    dpkg -i com.custom.atv-*.deb
@@ -25,4 +25,4 @@ Turn a jailbroken **Apple TV 2** (iOS 6.1.4) or **Apple TV 3** (iOS 8.4.4) into 
 
 ## Releases
 
-Tagging a commit (`git tag v1.0.0 && git push --tags`) triggers GitHub Actions to cross-compile, sign, and publish all 6 `.deb` packages. Installed Apple TVs auto-update from the latest release.
+Tagging a commit (`git tag v1.1.0 && git push --tags`) triggers GitHub Actions to cross-compile, sign, and publish separate `atv2` (iOS 6) and `atv3` (iOS 8) `.deb` packages. `atv-updater` detects `hw.machine` and only installs packages matching that Apple TV generation (automatically every 6h or on-demand via **Settings → Check for GitHub Release**).

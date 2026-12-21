@@ -34,10 +34,25 @@ type Config struct {
 
 type Status struct {
 	State            string `json:"state"`
+	DeviceTag        string `json:"device_tag"`
 	InstalledVersion string `json:"installed_version"`
 	LatestVersion    string `json:"latest_version"`
 	Error            string `json:"error"`
 	UpdatedAt        int64  `json:"updated_at"`
+}
+
+func detectDeviceTag() string {
+	out, err := exec.Command("sysctl", "-n", "hw.machine").Output()
+	if err == nil {
+		m := strings.TrimSpace(string(out))
+		if strings.HasPrefix(m, "AppleTV2") {
+			return "atv2"
+		}
+		if strings.HasPrefix(m, "AppleTV3") {
+			return "atv3"
+		}
+	}
+	return "unknown"
 }
 
 type GHAsset struct {
@@ -213,33 +228,43 @@ func runUpdateCycle(checkOnly, force bool) {
 	defer os.Remove(lockFile)
 
 	cfg := loadConfig()
+	devTag := detectDeviceTag()
 	installed := readInstalledVersion()
-	writeStatus(Status{State: "checking", InstalledVersion: installed})
+	if devTag == "unknown" {
+		log.Printf("Unsupported/unknown hardware model; refusing to update")
+		writeStatus(Status{State: "error", DeviceTag: devTag, InstalledVersion: installed, Error: "unknown Apple TV model"})
+		return
+	}
+	writeStatus(Status{State: "checking", DeviceTag: devTag, InstalledVersion: installed})
 
 	client := newHTTPClient()
 	rel, err := fetchLatestRelease(client, cfg.Repo)
 	if err != nil {
 		log.Printf("Update check failed: %v", err)
-		writeStatus(Status{State: "error", InstalledVersion: installed, Error: err.Error()})
+		writeStatus(Status{State: "error", DeviceTag: devTag, InstalledVersion: installed, Error: err.Error()})
 		return
 	}
 
-	log.Printf("Installed=%s Latest=%s (%d assets)", installed, rel.TagName, len(rel.Assets))
+	log.Printf("Device=%s Installed=%s Latest=%s (%d assets)", devTag, installed, rel.TagName, len(rel.Assets))
 
 	if !force && rel.TagName == installed {
-		writeStatus(Status{State: "up_to_date", InstalledVersion: installed, LatestVersion: rel.TagName})
+		writeStatus(Status{State: "up_to_date", DeviceTag: devTag, InstalledVersion: installed, LatestVersion: rel.TagName})
 		return
 	}
 
 	if checkOnly || !cfg.AutoInstall {
-		writeStatus(Status{State: "update_available", InstalledVersion: installed, LatestVersion: rel.TagName})
+		writeStatus(Status{State: "update_available", DeviceTag: devTag, InstalledVersion: installed, LatestVersion: rel.TagName})
 		return
 	}
 
-	// Collect .deb assets (install atv-updater last)
+	// Strictly match .deb assets for this Apple TV generation (_atv2_ or _atv3_)
+	tagNeedle := "_" + devTag + "_"
 	var normalAssets, updaterAssets []GHAsset
 	for _, a := range rel.Assets {
 		if !strings.HasSuffix(a.Name, ".deb") || !strings.HasPrefix(a.Name, "com.custom.atv-") {
+			continue
+		}
+		if !strings.Contains(a.Name, tagNeedle) {
 			continue
 		}
 		if strings.Contains(a.Name, "atv-updater") {
@@ -250,8 +275,8 @@ func runUpdateCycle(checkOnly, force bool) {
 	}
 	assets := append(normalAssets, updaterAssets...)
 	if len(assets) == 0 {
-		log.Printf("No com.custom.atv-*.deb assets in release %s", rel.TagName)
-		writeStatus(Status{State: "error", InstalledVersion: installed, LatestVersion: rel.TagName, Error: "no .deb assets"})
+		log.Printf("No %s .deb assets found in release %s (skipping to protect device)", devTag, rel.TagName)
+		writeStatus(Status{State: "error", DeviceTag: devTag, InstalledVersion: installed, LatestVersion: rel.TagName, Error: fmt.Sprintf("no %s packages in %s", devTag, rel.TagName)})
 		return
 	}
 
@@ -259,34 +284,34 @@ func runUpdateCycle(checkOnly, force bool) {
 	_ = os.MkdirAll(tmpDir, 0755)
 	defer os.RemoveAll(tmpDir)
 
-	writeStatus(Status{State: "downloading", InstalledVersion: installed, LatestVersion: rel.TagName})
+	writeStatus(Status{State: "downloading", DeviceTag: devTag, InstalledVersion: installed, LatestVersion: rel.TagName})
 	var debPaths []string
 	for _, a := range assets {
 		dest := filepath.Join(tmpDir, a.Name)
 		log.Printf("Downloading %s (%d bytes)...", a.Name, a.Size)
 		if err := downloadDeb(client, a.BrowserDownloadURL, dest); err != nil {
 			log.Printf("Failed downloading %s: %v", a.Name, err)
-			writeStatus(Status{State: "error", InstalledVersion: installed, LatestVersion: rel.TagName, Error: err.Error()})
+			writeStatus(Status{State: "error", DeviceTag: devTag, InstalledVersion: installed, LatestVersion: rel.TagName, Error: err.Error()})
 			return
 		}
 		debPaths = append(debPaths, dest)
 	}
 
-	writeStatus(Status{State: "installing", InstalledVersion: installed, LatestVersion: rel.TagName})
+	writeStatus(Status{State: "installing", DeviceTag: devTag, InstalledVersion: installed, LatestVersion: rel.TagName})
 	for _, p := range debPaths {
 		log.Printf("Installing %s...", filepath.Base(p))
 		cmd := exec.Command("dpkg", "-i", p)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			log.Printf("dpkg -i %s failed: %v\n%s", filepath.Base(p), err, string(out))
-			writeStatus(Status{State: "error", InstalledVersion: installed, LatestVersion: rel.TagName, Error: fmt.Sprintf("dpkg failed on %s", filepath.Base(p))})
+			writeStatus(Status{State: "error", DeviceTag: devTag, InstalledVersion: installed, LatestVersion: rel.TagName, Error: fmt.Sprintf("dpkg failed on %s", filepath.Base(p))})
 			return
 		}
 	}
 
 	writeInstalledVersion(rel.TagName)
-	writeStatus(Status{State: "up_to_date", InstalledVersion: rel.TagName, LatestVersion: rel.TagName})
-	log.Printf("Successfully updated to %s!", rel.TagName)
+	writeStatus(Status{State: "up_to_date", DeviceTag: devTag, InstalledVersion: rel.TagName, LatestVersion: rel.TagName})
+	log.Printf("Successfully updated (%s) to %s!", devTag, rel.TagName)
 }
 
 func main() {
@@ -306,8 +331,8 @@ func main() {
 		return
 	}
 
-	log.Printf("atv-updater daemon started (delay=%ds)", *bootDelay)
-	writeStatus(Status{State: "idle", InstalledVersion: readInstalledVersion()})
+	log.Printf("atv-updater daemon started (device=%s, delay=%ds)", detectDeviceTag(), *bootDelay)
+	writeStatus(Status{State: "idle", DeviceTag: detectDeviceTag(), InstalledVersion: readInstalledVersion()})
 
 	lastCheck := time.Now().Add(-6*time.Hour + time.Duration(*bootDelay)*time.Second)
 	ticker := time.NewTicker(1 * time.Second)
