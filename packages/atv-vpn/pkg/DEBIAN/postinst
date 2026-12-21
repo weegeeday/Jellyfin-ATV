@@ -2,10 +2,16 @@
 set -e
 mkdir -p /etc/wireguard /var/run
 chmod 700 /etc/wireguard
-launchctl unload /Library/LaunchDaemons/com.custom.atv-vpn.plist 2>/dev/null || true
-rm -f /Library/LaunchDaemons/com.custom.atv-vpn.plist
-chown root:wheel /System/Library/LaunchDaemons/com.custom.atv-vpn.plist
-chmod 0644 /System/Library/LaunchDaemons/com.custom.atv-vpn.plist
-launchctl unload /System/Library/LaunchDaemons/com.custom.atv-vpn.plist 2>/dev/null || true
-launchctl load -w /System/Library/LaunchDaemons/com.custom.atv-vpn.plist
+PLIST="com.custom.atv-vpn.plist"
+chown root:wheel "/System/Library/LaunchDaemons/$PLIST"
+chmod 0644 "/System/Library/LaunchDaemons/$PLIST"
+launchctl unload "/System/Library/LaunchDaemons/$PLIST" 2>/dev/null || true
+launchctl unload "/Library/LaunchDaemons/$PLIST" 2>/dev/null || true
+if ! launchctl load -w "/System/Library/LaunchDaemons/$PLIST" 2>/dev/null; then
+  mkdir -p /Library/LaunchDaemons
+  cp "/System/Library/LaunchDaemons/$PLIST" "/Library/LaunchDaemons/$PLIST"
+  chown root:wheel "/Library/LaunchDaemons/$PLIST"
+  chmod 0644 "/Library/LaunchDaemons/$PLIST"
+  launchctl load -w "/Library/LaunchDaemons/$PLIST"
+fi
 exit 0
