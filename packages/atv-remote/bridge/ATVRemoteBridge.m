@@ -263,23 +263,25 @@ static void dispatchKeyOnMain(int action, int value) {
     Class brAppCls = objc_getClass("BRApplication");
     if (!brEventCls || !brAppCls) return;
 
-    id ev = ((id (*)(id, SEL, int, int, double, unsigned int, id, BOOL))objc_msgSend)(
-        brEventCls,
-        sel_registerName("eventWithAction:value:atTime:originator:eventDictionary:allowRetrigger:"),
-        action,
-        value,
-        0.0,
-        0,
-        nil,
-        NO);
-    if (!ev) {
-        ev = ((id (*)(id, SEL, int, int))objc_msgSend)(
-            brEventCls, sel_registerName("eventWithAction:value:"), action, value);
+    id ev = nil;
+    SEL sel6 = sel_registerName("eventWithAction:value:atTime:originator:eventDictionary:allowRetrigger:");
+    SEL sel5 = sel_registerName("eventWithAction:value:atTime:originator:eventDictionary:");
+    SEL sel2 = sel_registerName("eventWithAction:value:");
+
+    if ([brEventCls respondsToSelector:sel6]) {
+        ev = ((id (*)(id, SEL, int, int, double, unsigned int, id, BOOL))objc_msgSend)(
+            brEventCls, sel6, action, value, 0.0, 0, nil, NO);
+    } else if ([brEventCls respondsToSelector:sel5]) {
+        ev = ((id (*)(id, SEL, int, int, double, unsigned int, id))objc_msgSend)(
+            brEventCls, sel5, action, value, 0.0, 0, nil);
+    }
+    if (!ev && [brEventCls respondsToSelector:sel2]) {
+        ev = ((id (*)(id, SEL, int, int))objc_msgSend)(brEventCls, sel2, action, value);
     }
     if (!ev) return;
 
     id app = ((id (*)(id, SEL))objc_msgSend)(brAppCls, sel_registerName("sharedApplication"));
-    if (app) {
+    if (app && [app respondsToSelector:sel_registerName("postEvent:")]) {
         ((void (*)(id, SEL, id))objc_msgSend)(app, sel_registerName("postEvent:"), ev);
     }
 }
