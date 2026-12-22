@@ -39,6 +39,11 @@
         Class mt = BRCLS(BRMediaType);
         if ([mt respondsToSelector:@selector(song)]) return [mt performSelector:@selector(song)];
     }
+    if ([type isEqualToString:@"MusicVideo"]) {
+        Class mt = BRCLS(BRMediaType);
+        if ([mt respondsToSelector:sel_registerName("musicVideo")]) return [mt performSelector:sel_registerName("musicVideo")];
+        return [mt movie];
+    }
     if ([type isEqualToString:@"Episode"]) return [BRCLS(BRMediaType) TVShow];
     return [BRCLS(BRMediaType) movie];
 }

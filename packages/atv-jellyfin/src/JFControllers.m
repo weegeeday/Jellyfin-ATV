@@ -109,7 +109,7 @@ static NSString *JFFormatRuntime(long long ticks) {
     }
 
     long long ticksVal = [JFNum(_item, @"RunTimeTicks") longLongValue];
-    NSString *runtime = [type isEqualToString:@"Audio"]
+    NSString *runtime = ([type isEqualToString:@"Audio"] || [type isEqualToString:@"MusicVideo"])
         ? (ticksVal > 0 ? JFFormatSeconds((unsigned int)(ticksVal / 10000000LL)) : nil)
         : JFFormatRuntime(ticksVal);
     if (runtime) {
@@ -622,6 +622,22 @@ static void JFPlayAudioList(NSArray *items, long selectedRow) {
     }
 }
 
+static void JFPlayShuffledAudioList(NSArray *items) {
+    NSMutableArray *audioItems = [NSMutableArray array];
+    for (NSDictionary *it in items) {
+        if ([[it objectForKey:@"Type"] isEqualToString:@"Audio"]) {
+            [audioItems addObject:it];
+        }
+    }
+    NSUInteger count = [audioItems count];
+    if (count == 0) return;
+    for (NSUInteger i = count - 1; i > 0; i--) {
+        NSUInteger j = arc4random_uniform((u_int32_t)(i + 1));
+        [audioItems exchangeObjectAtIndex:i withObjectAtIndex:j];
+    }
+    JFPlayAudioList(audioItems, 0);
+}
+
 #pragma mark - JFItemDetailController
 
 @interface JFItemDetailControllerImpl : NSObject
@@ -759,10 +775,14 @@ static NSMutableDictionary *gJFListCache = nil;
 static NSString *JFListCacheKey(NSDictionary *st) {
     JFListMode mode = (JFListMode)[[st objectForKey:@"mode"] intValue];
     if (mode == JFListModeResume || mode == JFListModeNextUp) return nil; // always fresh on new open
-    return [NSString stringWithFormat:@"%d|%@|%@|%@",
+    return [NSString stringWithFormat:@"%d|%@|%@|%@|%@|%@|%@|%@",
             (int)mode,
             [st objectForKey:@"parentId"] ?: @"",
             [st objectForKey:@"seriesId"] ?: @"",
+            [st objectForKey:@"includeTypes"] ?: @"",
+            [st objectForKey:@"sortBy"] ?: @"",
+            [st objectForKey:@"sortOrder"] ?: @"",
+            [st objectForKey:@"extraQuery"] ?: @"",
             [st objectForKey:@"searchQuery"] ?: @""];
 }
 
@@ -840,29 +860,66 @@ static NSString *JFListCacheKey(NSDictionary *st) {
         case JFListModeAlbumTracks:
             [api fetchTracksInAlbum:[st objectForKey:@"parentId"] completion:done];
             break;
+        case JFListModeGenres: {
+            BOOL isMusic = [[st objectForKey:@"isMusic"] boolValue];
+            [api fetchGenresInParent:[st objectForKey:@"parentId"] includeTypes:[st objectForKey:@"includeTypes"] isMusic:isMusic completion:done];
+            break;
+        }
+        case JFListModeArtists: {
+            BOOL albumOnly = ![[st objectForKey:@"includeTypes"] isEqualToString:@"MusicVideo"];
+            [api fetchArtistsInParent:[st objectForKey:@"parentId"] albumArtistsOnly:albumOnly completion:done];
+            break;
+        }
         case JFListModeLibrary:
         default:
-            [api fetchItemsInParent:[st objectForKey:@"parentId"] includeTypes:[st objectForKey:@"includeTypes"] completion:done];
+            [api fetchItemsInParent:[st objectForKey:@"parentId"]
+                       includeTypes:[st objectForKey:@"includeTypes"]
+                             sortBy:[st objectForKey:@"sortBy"]
+                          sortOrder:[st objectForKey:@"sortOrder"]
+                         extraQuery:[st objectForKey:@"extraQuery"]
+                         completion:done];
             break;
     }
+}
+
+- (BOOL)jfHasShuffleRow {
+    JFListMode mode = (JFListMode)[[JFState(self) objectForKey:@"mode"] intValue];
+    if (mode != JFListModeAlbumTracks) return NO;
+    NSArray *items = [JFState(self) objectForKey:@"items"];
+    if (!items || [items count] < 2) return NO;
+    int audioCount = 0;
+    for (NSDictionary *it in items) {
+        if ([[it objectForKey:@"Type"] isEqualToString:@"Audio"]) {
+            audioCount++;
+            if (audioCount >= 2) return YES;
+        }
+    }
+    return NO;
 }
 
 - (long)itemCount {
     if ([[JFState(self) objectForKey:@"loading"] boolValue]) return 1;
     NSArray *items = [JFState(self) objectForKey:@"items"];
-    return ([items count] == 0) ? 1 : (long)[items count];
+    if ([items count] == 0) return 1;
+    return (long)[items count] + ([self jfHasShuffleRow] ? 1 : 0);
 }
 
 - (id)itemForRow:(long)row {
     if ([[JFState(self) objectForKey:@"loading"] boolValue]) return JFMakeMenuItem(@"Loading...", nil, NO);
     NSArray *items = [JFState(self) objectForKey:@"items"];
-    if ([items count] == 0 || row < 0 || row >= (long)[items count]) return JFMakeMenuItem(@"No items found", nil, NO);
+    BOOL hasShuffle = [self jfHasShuffleRow];
+    if (hasShuffle && row == 0) {
+        return JFMakeMenuItem(@"Shuffle", [NSString stringWithFormat:@"%lu tracks", (unsigned long)[items count]], NO);
+    }
+    long idx = hasShuffle ? (row - 1) : row;
+    if ([items count] == 0 || idx < 0 || idx >= (long)[items count]) return JFMakeMenuItem(@"No items found", nil, NO);
 
-    NSDictionary *it = [items objectAtIndex:(NSUInteger)row];
+    NSDictionary *it = [items objectAtIndex:(NSUInteger)idx];
     NSString *name = [it objectForKey:@"Name"] ?: @"Untitled";
     NSString *type = [it objectForKey:@"Type"] ?: @"";
     NSString *right = @"";
     JFListMode mode = (JFListMode)[[JFState(self) objectForKey:@"mode"] intValue];
+    NSString *sortBy = [JFState(self) objectForKey:@"sortBy"] ?: @"";
 
     if ([type isEqualToString:@"Episode"]) {
         NSNumber *s = [it objectForKey:@"ParentIndexNumber"];
@@ -874,12 +931,26 @@ static NSString *JFListCacheKey(NSDictionary *st) {
         if (s && e) right = [NSString stringWithFormat:@"S%02dE%02d", [s intValue], [e intValue]];
     } else if ([type isEqualToString:@"Movie"] || [type isEqualToString:@"Series"] || [type isEqualToString:@"MusicAlbum"]) {
         NSNumber *year = JFNum(it, @"ProductionYear");
+        NSNumber *rating = JFNum(it, @"CommunityRating");
         if ([type isEqualToString:@"MusicAlbum"]) {
             NSString *aa = JFStr(it, @"AlbumArtist");
             if (aa && [aa length] > 0) right = aa;
             else if (year && [year intValue] > 0) right = [NSString stringWithFormat:@"%d", [year intValue]];
+        } else if ([sortBy rangeOfString:@"CommunityRating"].location != NSNotFound && rating && [rating floatValue] > 0) {
+            right = [NSString stringWithFormat:@"%.1f", [rating floatValue]];
         } else if (year && [year intValue] > 0) {
             right = [NSString stringWithFormat:@"%d", [year intValue]];
+        }
+    } else if ([type isEqualToString:@"MusicVideo"]) {
+        NSArray *artists = JFArr(it, @"Artists");
+        NSString *art = (artists && [artists count] > 0 && [[artists objectAtIndex:0] isKindOfClass:[NSString class]])
+            ? [artists objectAtIndex:0]
+            : JFStr(it, @"AlbumArtist");
+        if (art && [art length] > 0) {
+            right = art;
+        } else {
+            long long ticks = [JFNum(it, @"RunTimeTicks") longLongValue];
+            if (ticks > 0) right = JFFormatSeconds((unsigned int)(ticks / 10000000LL));
         }
     } else if ([type isEqualToString:@"Audio"]) {
         NSNumber *tr = JFNum(it, @"IndexNumber");
@@ -892,7 +963,7 @@ static NSString *JFListCacheKey(NSDictionary *st) {
 
     NSDictionary *ud = JFDict(it, @"UserData");
     long long posTicks = [JFNum(ud, @"PlaybackPositionTicks") longLongValue];
-    if (![type isEqualToString:@"Audio"]) {
+    if (![type isEqualToString:@"Audio"] && mode != JFListModeGenres && mode != JFListModeArtists) {
         if (posTicks > 100000000LL) {
             NSString *ts = JFFormatSeconds((unsigned int)(posTicks / 10000000LL));
             right = ([right length] > 0) ? [NSString stringWithFormat:@"%@ (%@)", right, ts] : ts;
@@ -901,42 +972,70 @@ static NSString *JFListCacheKey(NSDictionary *st) {
         }
     }
 
-    BOOL isFolder = ([type isEqualToString:@"Series"] || [type isEqualToString:@"Season"] || [type isEqualToString:@"Folder"] || [type isEqualToString:@"BoxSet"] || [type isEqualToString:@"MusicAlbum"] || [type isEqualToString:@"MusicArtist"] || [type isEqualToString:@"Playlist"]);
+    BOOL isFolder = (mode == JFListModeGenres || mode == JFListModeArtists ||
+                     [type isEqualToString:@"Series"] || [type isEqualToString:@"Season"] ||
+                     [type isEqualToString:@"Folder"] || [type isEqualToString:@"BoxSet"] ||
+                     [type isEqualToString:@"MusicAlbum"] || [type isEqualToString:@"MusicArtist"] ||
+                     [type isEqualToString:@"Playlist"] || [type isEqualToString:@"Genre"] ||
+                     [type isEqualToString:@"MusicGenre"]);
     return JFMakeMenuItem(name, right, isFolder);
 }
 
 - (id)previewControlForItem:(long)row {
     if ([[JFState(self) objectForKey:@"loading"] boolValue]) return nil;
     NSArray *items = [JFState(self) objectForKey:@"items"];
-    if (!items || row < 0 || row >= (long)[items count]) return nil;
-    return JFCreateItemPreview([items objectAtIndex:row]);
+    BOOL hasShuffle = [self jfHasShuffleRow];
+    long idx = hasShuffle ? (row - 1) : row;
+    if (hasShuffle && row == 0) idx = 0;
+    if (!items || idx < 0 || idx >= (long)[items count]) return nil;
+    return JFCreateItemPreview([items objectAtIndex:(NSUInteger)idx]);
 }
 
 - (void)itemSelected:(long)row {
     if ([[JFState(self) objectForKey:@"loading"] boolValue]) return;
     NSArray *items = [JFState(self) objectForKey:@"items"];
-    if ([items count] == 0 || row < 0 || row >= (long)[items count]) return;
+    BOOL hasShuffle = [self jfHasShuffleRow];
+    if (hasShuffle && row == 0) {
+        JFPlayShuffledAudioList(items);
+        return;
+    }
+    long idx = hasShuffle ? (row - 1) : row;
+    if ([items count] == 0 || idx < 0 || idx >= (long)[items count]) return;
 
-    NSDictionary *it = [items objectAtIndex:(NSUInteger)row];
+    NSDictionary *it = [items objectAtIndex:(NSUInteger)idx];
     NSString *type = [it objectForKey:@"Type"] ?: @"";
     NSString *itemId = [it objectForKey:@"Id"];
     NSString *name = [it objectForKey:@"Name"] ?: @"";
+    JFListMode mode = (JFListMode)[[JFState(self) objectForKey:@"mode"] intValue];
 
-    if ([type isEqualToString:@"Series"]) {
+    if (mode == JFListModeGenres || [type isEqualToString:@"Genre"] || [type isEqualToString:@"MusicGenre"]) {
+        NSString *libId = [JFState(self) objectForKey:@"parentId"];
+        NSString *inc = [JFState(self) objectForKey:@"includeTypes"];
+        NSString *extra = [NSString stringWithFormat:@"&GenreIds=%@", itemId ?: @""];
+        [[self performSelector:@selector(stack)] pushController:JFCreateSortedListController(name, JFListModeLibrary, libId, nil, inc, @"SortName", @"Ascending", extra)];
+    } else if (mode == JFListModeArtists || [type isEqualToString:@"MusicArtist"]) {
+        NSString *libId = [JFState(self) objectForKey:@"parentId"];
+        NSString *inc = [JFState(self) objectForKey:@"includeTypes"];
+        if ([inc isEqualToString:@"MusicVideo"]) {
+            NSString *extra = [NSString stringWithFormat:@"&ArtistIds=%@", itemId ?: @""];
+            [[self performSelector:@selector(stack)] pushController:JFCreateSortedListController(name, JFListModeLibrary, libId, nil, @"MusicVideo", @"SortName", @"Ascending", extra)];
+        } else {
+            NSString *extra = [NSString stringWithFormat:@"&AlbumArtistIds=%@", itemId ?: @""];
+            [[self performSelector:@selector(stack)] pushController:JFCreateSortedListController(name, JFListModeLibrary, libId, nil, @"MusicAlbum", @"ProductionYear,SortName", @"Descending", extra)];
+        }
+    } else if ([type isEqualToString:@"Series"]) {
         [[self performSelector:@selector(stack)] pushController:JFCreateItemListController(name, JFListModeSeasons, nil, itemId, nil, nil)];
     } else if ([type isEqualToString:@"Season"]) {
         NSString *sid = [it objectForKey:@"SeriesId"] ?: [JFState(self) objectForKey:@"seriesId"];
         [[self performSelector:@selector(stack)] pushController:JFCreateItemListController(name, JFListModeEpisodes, itemId, sid, nil, nil)];
     } else if ([type isEqualToString:@"MusicAlbum"]) {
         [[self performSelector:@selector(stack)] pushController:JFCreateItemListController(name, JFListModeAlbumTracks, itemId, nil, nil, nil)];
-    } else if ([type isEqualToString:@"MusicArtist"]) {
-        [[self performSelector:@selector(stack)] pushController:JFCreateItemListController(name, JFListModeLibrary, itemId, nil, @"MusicAlbum", nil)];
     } else if ([type isEqualToString:@"Playlist"]) {
         [[self performSelector:@selector(stack)] pushController:JFCreateItemListController(name, JFListModeAlbumTracks, itemId, nil, nil, nil)];
     } else if ([type isEqualToString:@"Folder"] || [type isEqualToString:@"BoxSet"] || [type isEqualToString:@"CollectionFolder"]) {
         [[self performSelector:@selector(stack)] pushController:JFCreateItemListController(name, JFListModeLibrary, itemId, nil, nil, nil)];
     } else if ([type isEqualToString:@"Audio"]) {
-        JFPlayAudioList(items, row);
+        JFPlayAudioList(items, idx);
     } else if (JFItemNeedsPlayMenu(it)) {
         [[self performSelector:@selector(stack)] pushController:JFCreateItemDetailController(it)];
     } else {
@@ -1070,6 +1169,12 @@ static NSString *JFListCacheKey(NSDictionary *st) {
     } else if ([type isEqualToString:@"MusicAlbum"]) {
         NSString *aa = JFStr(it, @"AlbumArtist");
         right = (aa && [aa length] > 0) ? aa : @"Album";
+    } else if ([type isEqualToString:@"MusicVideo"]) {
+        NSArray *artists = JFArr(it, @"Artists");
+        NSString *art = (artists && [artists count] > 0 && [[artists objectAtIndex:0] isKindOfClass:[NSString class]])
+            ? [artists objectAtIndex:0]
+            : JFStr(it, @"AlbumArtist");
+        right = (art && [art length] > 0) ? art : @"Music Video";
     } else if ([type isEqualToString:@"Audio"]) {
         NSString *aa = JFStr(it, @"AlbumArtist");
         if (aa && [aa length] > 0) right = aa;
@@ -1172,6 +1277,7 @@ static NSString *JFListCacheKey(NSDictionary *st) {
                     if ([ctype isEqualToString:@"movies"] ||
                         [ctype isEqualToString:@"tvshows"] ||
                         [ctype isEqualToString:@"music"] ||
+                        [ctype isEqualToString:@"musicvideos"] ||
                         [ctype isEqualToString:@"playlists"] ||
                         [ctype length] == 0) {
                         [filtered addObject:v];
@@ -1280,12 +1386,15 @@ static NSString *JFListCacheKey(NSDictionary *st) {
         [[self performSelector:@selector(stack)] pushController:JFCreateItemListController(@"Next Up", JFListModeNextUp, nil, nil, nil, nil)];
     } else if ([type isEqualToString:@"view"]) {
         NSDictionary *v = [r objectForKey:@"view"];
+        NSString *vName = [v objectForKey:@"Name"] ?: @"Library";
+        NSString *vId = [v objectForKey:@"Id"];
         NSString *ctype = [[v objectForKey:@"CollectionType"] lowercaseString] ?: @"";
-        NSString *inc = nil;
-        if ([ctype isEqualToString:@"movies"]) inc = @"Movie";
-        else if ([ctype isEqualToString:@"tvshows"]) inc = @"Series";
-        else if ([ctype isEqualToString:@"music"]) inc = @"MusicAlbum";
-        [[self performSelector:@selector(stack)] pushController:JFCreateItemListController([v objectForKey:@"Name"], JFListModeLibrary, [v objectForKey:@"Id"], nil, inc, nil)];
+        if ([ctype isEqualToString:@"movies"] || [ctype isEqualToString:@"tvshows"] ||
+            [ctype isEqualToString:@"music"] || [ctype isEqualToString:@"musicvideos"]) {
+            [[self performSelector:@selector(stack)] pushController:JFCreateLibraryHubController(vName, vId, ctype)];
+        } else {
+            [[self performSelector:@selector(stack)] pushController:JFCreateItemListController(vName, JFListModeLibrary, vId, nil, nil, nil)];
+        }
     } else if ([type isEqualToString:@"search"]) {
         [[self performSelector:@selector(stack)] pushController:JFCreateLiveSearchController()];
     } else if ([type isEqualToString:@"signout"]) {
@@ -1302,10 +1411,145 @@ static NSString *JFListCacheKey(NSDictionary *st) {
 
 @end
 
+#pragma mark - JFLibraryHubController (Movies / TV Shows / Music Sort & Browse Hub)
+
+@interface JFLibraryHubControllerImpl : NSObject
+@end
+
+@implementation JFLibraryHubControllerImpl
+
+- (NSArray *)jfHubRows {
+    NSString *ctype = [JFState(self) objectForKey:@"collectionType"] ?: @"";
+    if ([ctype isEqualToString:@"music"]) {
+        return [NSArray arrayWithObjects:
+                [NSDictionary dictionaryWithObjectsAndKeys:@"shuffle_all", @"action", @"Shuffle All", @"title", @"Play random songs", @"right", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys:@"albums_az", @"action", @"Albums", @"title", @"A–Z", @"right", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys:@"artists", @"action", @"Artists", @"title", @"A–Z", @"right", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys:@"songs_az", @"action", @"Songs", @"title", @"A–Z", @"right", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys:@"music_recent", @"action", @"Recently Added", @"title", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys:@"music_genres", @"action", @"Genres", @"title", nil],
+                nil];
+    } else if ([ctype isEqualToString:@"musicvideos"]) {
+        return [NSArray arrayWithObjects:
+                [NSDictionary dictionaryWithObjectsAndKeys:@"all_az", @"action", @"All Music Videos", @"title", @"A–Z", @"right", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys:@"recent", @"action", @"Recently Added", @"title", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys:@"by_year", @"action", @"By Year", @"title", @"Newest", @"right", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys:@"mv_artists", @"action", @"Artists", @"title", @"A–Z", @"right", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys:@"genres", @"action", @"Genres", @"title", nil],
+                nil];
+    } else if ([ctype isEqualToString:@"tvshows"]) {
+        return [NSArray arrayWithObjects:
+                [NSDictionary dictionaryWithObjectsAndKeys:@"all_az", @"action", @"All TV Shows", @"title", @"A–Z", @"right", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys:@"recent", @"action", @"Recently Added", @"title", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys:@"by_year", @"action", @"By Year", @"title", @"Newest", @"right", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys:@"genres", @"action", @"Genres", @"title", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys:@"unwatched", @"action", @"Unwatched", @"title", nil],
+                nil];
+    }
+    return [NSArray arrayWithObjects:
+            [NSDictionary dictionaryWithObjectsAndKeys:@"all_az", @"action", @"All Movies", @"title", @"A–Z", @"right", nil],
+            [NSDictionary dictionaryWithObjectsAndKeys:@"recent", @"action", @"Recently Added", @"title", nil],
+            [NSDictionary dictionaryWithObjectsAndKeys:@"by_year", @"action", @"By Year", @"title", @"Newest", @"right", nil],
+            [NSDictionary dictionaryWithObjectsAndKeys:@"by_rating", @"action", @"Top Rated", @"title", @"Rating", @"right", nil],
+            [NSDictionary dictionaryWithObjectsAndKeys:@"genres", @"action", @"Genres", @"title", nil],
+            [NSDictionary dictionaryWithObjectsAndKeys:@"unwatched", @"action", @"Unwatched", @"title", nil],
+            nil];
+}
+
+- (long)itemCount {
+    return (long)[[self jfHubRows] count];
+}
+
+- (id)previewControlForItem:(long)row {
+    (void)row;
+    return JFCreateHomePreview();
+}
+
+- (id)itemForRow:(long)row {
+    NSArray *rows = [self jfHubRows];
+    if (row < 0 || row >= (long)[rows count]) return JFMakeMenuItem(@"", nil, NO);
+    NSDictionary *r = [rows objectAtIndex:(NSUInteger)row];
+    BOOL isShuffle = [[r objectForKey:@"action"] isEqualToString:@"shuffle_all"];
+    NSString *right = [r objectForKey:@"right"];
+    if (isShuffle && [[JFState(self) objectForKey:@"shuffling"] boolValue]) {
+        right = @"Loading...";
+    }
+    return JFMakeMenuItem([r objectForKey:@"title"], right, !isShuffle);
+}
+
+- (void)itemSelected:(long)row {
+    NSArray *rows = [self jfHubRows];
+    if (row < 0 || row >= (long)[rows count]) return;
+    NSDictionary *r = [rows objectAtIndex:(NSUInteger)row];
+    NSString *action = [r objectForKey:@"action"];
+    NSString *libId = [JFState(self) objectForKey:@"parentId"];
+    NSString *ctype = [JFState(self) objectForKey:@"collectionType"] ?: @"";
+    NSString *itemType = @"Movie";
+    if ([ctype isEqualToString:@"tvshows"]) itemType = @"Series";
+    else if ([ctype isEqualToString:@"musicvideos"]) itemType = @"MusicVideo";
+
+    if ([action isEqualToString:@"shuffle_all"]) {
+        if ([[JFState(self) objectForKey:@"shuffling"] boolValue]) return;
+        [JFState(self) setObject:[NSNumber numberWithBool:YES] forKey:@"shuffling"];
+        [[self performSelector:@selector(list)] performSelector:@selector(reload)];
+        [[JFAPIClient sharedClient] fetchRandomAudioInParent:libId limit:100 completion:^(id json, NSError *error) {
+            [JFState(self) setObject:[NSNumber numberWithBool:NO] forKey:@"shuffling"];
+            [[self performSelector:@selector(list)] performSelector:@selector(reload)];
+            if (!error && [json isKindOfClass:[NSDictionary class]]) {
+                NSArray *items = [json objectForKey:@"Items"];
+                if ([items isKindOfClass:[NSArray class]] && [items count] > 0) {
+                    JFPlayAudioList(items, 0);
+                    return;
+                }
+            }
+            JFShowAlert(self, @"Shuffle All", @"No songs found", @"Could not load tracks from this music library.");
+        }];
+        return;
+    }
+
+    id vc = nil;
+    if ([action isEqualToString:@"all_az"]) {
+        vc = JFCreateSortedListController([r objectForKey:@"title"], JFListModeLibrary, libId, nil, itemType, @"SortName", @"Ascending", nil);
+    } else if ([action isEqualToString:@"recent"]) {
+        vc = JFCreateSortedListController(@"Recently Added", JFListModeLibrary, libId, nil, itemType, @"DateCreated", @"Descending", nil);
+    } else if ([action isEqualToString:@"by_year"]) {
+        vc = JFCreateSortedListController(@"By Year", JFListModeLibrary, libId, nil, itemType, @"ProductionYear,SortName", @"Descending", nil);
+    } else if ([action isEqualToString:@"by_rating"]) {
+        vc = JFCreateSortedListController(@"Top Rated", JFListModeLibrary, libId, nil, itemType, @"CommunityRating,SortName", @"Descending", nil);
+    } else if ([action isEqualToString:@"genres"]) {
+        vc = JFCreateSortedListController(@"Genres", JFListModeGenres, libId, nil, itemType, @"SortName", @"Ascending", nil);
+    } else if ([action isEqualToString:@"unwatched"]) {
+        vc = JFCreateSortedListController(@"Unwatched", JFListModeLibrary, libId, nil, itemType, @"SortName", @"Ascending", @"&IsPlayed=false");
+    } else if ([action isEqualToString:@"albums_az"]) {
+        vc = JFCreateSortedListController(@"Albums", JFListModeLibrary, libId, nil, @"MusicAlbum", @"SortName", @"Ascending", nil);
+    } else if ([action isEqualToString:@"artists"]) {
+        vc = JFCreateSortedListController(@"Artists", JFListModeArtists, libId, nil, @"MusicAlbum", @"SortName", @"Ascending", nil);
+    } else if ([action isEqualToString:@"mv_artists"]) {
+        vc = JFCreateSortedListController(@"Artists", JFListModeArtists, libId, nil, @"MusicVideo", @"SortName", @"Ascending", nil);
+    } else if ([action isEqualToString:@"songs_az"]) {
+        vc = JFCreateSortedListController(@"Songs", JFListModeLibrary, libId, nil, @"Audio", @"SortName", @"Ascending", nil);
+    } else if ([action isEqualToString:@"music_recent"]) {
+        vc = JFCreateSortedListController(@"Recently Added", JFListModeLibrary, libId, nil, @"MusicAlbum", @"DateCreated", @"Descending", nil);
+    } else if ([action isEqualToString:@"music_genres"]) {
+        vc = JFCreateSortedListController(@"Genres", JFListModeGenres, libId, nil, @"MusicAlbum", @"SortName", @"Ascending", nil);
+        [JFState(vc) setObject:[NSNumber numberWithBool:YES] forKey:@"isMusic"];
+    }
+    if (vc) {
+        [[self performSelector:@selector(stack)] pushController:vc];
+    }
+}
+
+- (float)heightForRow:(long)row { (void)row; return 0.0f; }
+- (BOOL)rowSelectable:(long)row { (void)row; return YES; }
+- (id)titleForRow:(long)row { (void)row; return nil; }
+
+@end
+
 #pragma mark - Registration & Factories
 
 void JFRegisterControllerClasses(void) {
     JFRegisterSubclass("JFHomeController", "BRMediaMenuController", [JFHomeControllerImpl class]);
+    JFRegisterSubclass("JFLibraryHubController", "BRMediaMenuController", [JFLibraryHubControllerImpl class]);
     JFRegisterSubclass("JFVPNController", "BRMediaMenuController", [JFVPNControllerImpl class]);
     JFRegisterSubclass("JFQuickConnectController", "BRMenuController", [JFQuickConnectControllerImpl class]);
     JFRegisterSubclass("JFUserPickerController", "BRMenuController", [JFUserPickerControllerImpl class]);
@@ -1332,6 +1576,14 @@ static id JFInitMenuController(const char *clsName, NSString *title) {
 id JFCreateHomeController(void) {
     id vc = JFInitMenuController("JFHomeController", @"Jellyfin");
     [vc performSelector:@selector(rebuildRows)];
+    return vc;
+}
+
+id JFCreateLibraryHubController(NSString *title, NSString *parentId, NSString *collectionType) {
+    id vc = JFInitMenuController("JFLibraryHubController", title ?: @"Library");
+    NSMutableDictionary *st = JFState(vc);
+    if (parentId) [st setObject:parentId forKey:@"parentId"];
+    if (collectionType) [st setObject:collectionType forKey:@"collectionType"];
     return vc;
 }
 
@@ -1362,6 +1614,15 @@ id JFCreateItemListController(NSString *title, JFListMode mode, NSString *parent
     if (seriesId) [st setObject:seriesId forKey:@"seriesId"];
     if (types)    [st setObject:types forKey:@"includeTypes"];
     if (query)    [st setObject:query forKey:@"searchQuery"];
+    return vc;
+}
+
+id JFCreateSortedListController(NSString *title, JFListMode mode, NSString *parentId, NSString *seriesId, NSString *types, NSString *sortBy, NSString *sortOrder, NSString *extraQuery) {
+    id vc = JFCreateItemListController(title, mode, parentId, seriesId, types, nil);
+    NSMutableDictionary *st = JFState(vc);
+    if (sortBy)     [st setObject:sortBy forKey:@"sortBy"];
+    if (sortOrder)  [st setObject:sortOrder forKey:@"sortOrder"];
+    if (extraQuery) [st setObject:extraQuery forKey:@"extraQuery"];
     return vc;
 }
 

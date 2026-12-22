@@ -18,6 +18,15 @@ typedef void (^JFJSONCallback)(id json, NSError *error);
 - (void)fetchResumeItemsWithCompletion:(JFJSONCallback)completion;
 - (void)fetchNextUpWithCompletion:(JFJSONCallback)completion;
 - (void)fetchItemsInParent:(NSString *)parentId includeTypes:(NSString *)types completion:(JFJSONCallback)completion;
+- (void)fetchItemsInParent:(NSString *)parentId
+              includeTypes:(NSString *)types
+                    sortBy:(NSString *)sortBy
+                 sortOrder:(NSString *)sortOrder
+                extraQuery:(NSString *)extraQuery
+                completion:(JFJSONCallback)completion;
+- (void)fetchGenresInParent:(NSString *)parentId includeTypes:(NSString *)types isMusic:(BOOL)isMusic completion:(JFJSONCallback)completion;
+- (void)fetchArtistsInParent:(NSString *)parentId albumArtistsOnly:(BOOL)albumOnly completion:(JFJSONCallback)completion;
+- (void)fetchRandomAudioInParent:(NSString *)parentId limit:(int)limit completion:(JFJSONCallback)completion;
 - (void)fetchTracksInAlbum:(NSString *)albumId completion:(JFJSONCallback)completion;
 - (void)fetchSeasonsForSeries:(NSString *)seriesId completion:(JFJSONCallback)completion;
 - (void)fetchEpisodesForSeries:(NSString *)seriesId seasonId:(NSString *)seasonId completion:(JFJSONCallback)completion;
