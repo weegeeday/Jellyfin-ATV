@@ -281,12 +281,12 @@ func runUpdateCycle(checkOnly, force bool) {
 		return
 	}
 
-	_ = os.RemoveAll(tmpDir)
+	_ = exec.Command("/bin/rm", "-rf", tmpDir).Run()
 	_ = os.MkdirAll(tmpDir, 0755)
 	cleanupTmp := true
 	defer func() {
 		if cleanupTmp {
-			_ = os.RemoveAll(tmpDir)
+			_ = exec.Command("/bin/rm", "-rf", tmpDir).Run()
 		}
 	}()
 
