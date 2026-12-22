@@ -995,6 +995,16 @@ func (c *CompanionConn) handleOPACKMessage(msg map[string]interface{}) {
 		content = map[string]interface{}{}
 	}
 
+	if id == "" {
+		if _, hasOS := content["_osV"]; hasOS {
+			id = "_systemInfo"
+			msg["_i"] = "_systemInfo"
+		} else if _, hasModel := content["model"]; hasModel {
+			id = "_systemInfo"
+			msg["_i"] = "_systemInfo"
+		}
+	}
+
 	if id != "_hidT" && id != "_systemInfo" {
 		log.Printf("[%s] RPC _i=%q _t=%d _x=%v(%T) _c=%v", c.conn.RemoteAddr(), id, msgType, msg["_x"], msg["_x"], content)
 	} else if id == "_systemInfo" {

@@ -273,6 +273,9 @@ func opackUnpackValue(data []byte, objs *[]interface{}) (interface{}, []byte, er
 			return nil, nil, fmt.Errorf("opack: truncated short string")
 		}
 		val, rem = string(data[1:1+n]), data[1+n:]
+		if n == 0 {
+			addObj = false
+		}
 	case tag >= 0x61 && tag <= 0x64:
 		nlen := int(tag & 0x0F)
 		if len(data) < 1+nlen {
@@ -291,6 +294,9 @@ func opackUnpackValue(data []byte, objs *[]interface{}) (interface{}, []byte, er
 		cp := make([]byte, n)
 		copy(cp, data[1:1+n])
 		val, rem = cp, data[1+n:]
+		if n == 0 {
+			addObj = false
+		}
 	case tag >= 0x91 && tag <= 0x94:
 		nlen := 1 << ((tag & 0x0F) - 1)
 		if len(data) < 1+nlen {
