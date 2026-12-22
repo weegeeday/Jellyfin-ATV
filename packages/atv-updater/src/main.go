@@ -341,7 +341,7 @@ func runUpdateCycle(checkOnly, force bool) {
 func main() {
 	checkOnly := flag.Bool("check", false, "Only check for updates without installing")
 	force := flag.Bool("force", false, "Install latest release even if version matches")
-	daemon := flag.Bool("daemon", false, "Run continuously, checking every 6h and watching /tmp/atv-updater.cmd")
+	daemon := flag.Bool("daemon", false, "Run continuously, checking once on boot and watching /tmp/atv-updater.cmd")
 	bootDelay := flag.Int("delay", 0, "Seconds to wait before initial check")
 	flag.Parse()
 
@@ -358,7 +358,8 @@ func main() {
 	log.Printf("atv-updater daemon started (device=%s, delay=%ds)", detectDeviceTag(), *bootDelay)
 	writeStatus(Status{State: "idle", DeviceTag: detectDeviceTag(), InstalledVersion: readInstalledVersion()})
 
-	lastCheck := time.Now().Add(-6*time.Hour + time.Duration(*bootDelay)*time.Second)
+	bootCheckDone := false
+	bootCheckAt := time.Now().Add(time.Duration(*bootDelay) * time.Second)
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
 
@@ -367,17 +368,17 @@ func main() {
 		case "update", "check":
 			log.Printf("On-demand update triggered from Settings")
 			runUpdateCycle(false, false)
-			lastCheck = time.Now()
+			bootCheckDone = true
 			continue
 		case "force":
 			log.Printf("Force update triggered")
 			runUpdateCycle(false, true)
-			lastCheck = time.Now()
+			bootCheckDone = true
 			continue
 		}
-		if time.Since(lastCheck) >= 6*time.Hour {
+		if !bootCheckDone && time.Now().After(bootCheckAt) {
+			bootCheckDone = true
 			runUpdateCycle(false, false)
-			lastCheck = time.Now()
 		}
 	}
 }
