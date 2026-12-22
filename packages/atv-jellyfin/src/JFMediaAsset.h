@@ -11,4 +11,9 @@ id JFCreateMediaAsset(NSDictionary *item,
 @interface JFPlaybackManager : NSObject
 + (JFPlaybackManager *)sharedManager;
 - (void)playAsset:(id)asset;
+- (void)playAudioTrackList:(NSArray *)assets startIndex:(long)startIndex;
+- (id)activeAudioPlayer;
+- (NSDictionary *)nowPlayingItem;
+- (NSString *)nowPlayingSummary;
+- (BOOL)presentNowPlaying;
 @end

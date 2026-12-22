@@ -305,7 +305,14 @@ static id JFCreateTextEntry(NSString *title, NSString *label, NSString *initial,
 - (long)itemCount { return 7; }
 
 - (id)previewControlForItem:(long)row {
-    (void)row;
+    NSArray *rows = [JFState(self) objectForKey:@"rows"];
+    if (rows && row >= 0 && row < (long)[rows count]) {
+        NSDictionary *r = [rows objectAtIndex:(NSUInteger)row];
+        if ([[r objectForKey:@"type"] isEqualToString:@"nowplaying"]) {
+            NSDictionary *npItem = [[JFPlaybackManager sharedManager] nowPlayingItem];
+            if (npItem) return JFCreateItemPreview(npItem);
+        }
+    }
     return JFCreateHomePreview();
 }
 
@@ -563,7 +570,7 @@ static BOOL JFItemNeedsPlayMenu(NSDictionary *item) {
     return (audCount > 1 || subCount > 0);
 }
 
-static void JFPlayItemDirectly(NSDictionary *item, unsigned int startSecs) {
+static id JFBuildAssetForItem(NSDictionary *item, unsigned int startSecs) {
     NSDictionary *ms = nil;
     NSArray *sources = [item objectForKey:@"MediaSources"];
     if ([sources isKindOfClass:[NSArray class]] && [sources count] > 0) {
@@ -589,8 +596,29 @@ static void JFPlayItemDirectly(NSDictionary *item, unsigned int startSecs) {
                                                      playSessionId:sessionId
                                                       isDirectPlay:&isDirect];
     NSString *msId = [ms objectForKey:@"Id"] ?: [item objectForKey:@"Id"];
-    id asset = JFCreateMediaAsset(item, url, msId, sessionId, startSecs);
+    return JFCreateMediaAsset(item, url, msId, sessionId, startSecs);
+}
+
+static void JFPlayItemDirectly(NSDictionary *item, unsigned int startSecs) {
+    id asset = JFBuildAssetForItem(item, startSecs);
     [[JFPlaybackManager sharedManager] playAsset:asset];
+}
+
+static void JFPlayAudioList(NSArray *items, long selectedRow) {
+    NSMutableArray *assets = [NSMutableArray array];
+    long startIndex = 0;
+    for (long i = 0; i < (long)[items count]; i++) {
+        NSDictionary *it = [items objectAtIndex:(NSUInteger)i];
+        if (![[it objectForKey:@"Type"] isEqualToString:@"Audio"]) continue;
+        if (i == selectedRow) startIndex = (long)[assets count];
+        id asset = JFBuildAssetForItem(it, 0);
+        if (asset) [assets addObject:asset];
+    }
+    if ([assets count] > 1) {
+        [[JFPlaybackManager sharedManager] playAudioTrackList:assets startIndex:startIndex];
+    } else if ([assets count] == 1) {
+        [[JFPlaybackManager sharedManager] playAsset:[assets objectAtIndex:0]];
+    }
 }
 
 #pragma mark - JFItemDetailController
@@ -906,6 +934,8 @@ static NSString *JFListCacheKey(NSDictionary *st) {
         [[self performSelector:@selector(stack)] pushController:JFCreateItemListController(name, JFListModeAlbumTracks, itemId, nil, nil, nil)];
     } else if ([type isEqualToString:@"Folder"] || [type isEqualToString:@"BoxSet"] || [type isEqualToString:@"CollectionFolder"]) {
         [[self performSelector:@selector(stack)] pushController:JFCreateItemListController(name, JFListModeLibrary, itemId, nil, nil, nil)];
+    } else if ([type isEqualToString:@"Audio"]) {
+        JFPlayAudioList(items, row);
     } else if (JFItemNeedsPlayMenu(it)) {
         [[self performSelector:@selector(stack)] pushController:JFCreateItemDetailController(it)];
     } else {
@@ -1080,6 +1110,8 @@ static NSString *JFListCacheKey(NSDictionary *st) {
         [[self performSelector:@selector(stack)] pushController:JFCreateItemListController(name, JFListModeEpisodes, itemId, sid, nil, nil)];
     } else if ([type isEqualToString:@"MusicAlbum"]) {
         [[self performSelector:@selector(stack)] pushController:JFCreateItemListController(name, JFListModeAlbumTracks, itemId, nil, nil, nil)];
+    } else if ([type isEqualToString:@"Audio"]) {
+        JFPlayAudioList(items, row);
     } else if (JFItemNeedsPlayMenu(it)) {
         [[self performSelector:@selector(stack)] pushController:JFCreateItemDetailController(it)];
     } else {
@@ -1109,7 +1141,9 @@ static NSString *JFListCacheKey(NSDictionary *st) {
 - (void)pollVPNBadge {
     NSString *cur = [[JFConfig sharedConfig] vpnStatusSummary];
     NSString *prev = [JFState(self) objectForKey:@"lastVPNSummary"];
-    if (![cur isEqualToString:prev]) {
+    NSString *curNP = [[JFPlaybackManager sharedManager] nowPlayingSummary] ?: @"";
+    NSString *prevNP = [JFState(self) objectForKey:@"lastNPSummary"] ?: @"";
+    if (![cur isEqualToString:prev] || ![curNP isEqualToString:prevNP]) {
         [self performSelector:@selector(rebuildRows)];
     }
 }
@@ -1153,6 +1187,14 @@ static NSString *JFListCacheKey(NSDictionary *st) {
     JFConfig *cfg = [JFConfig sharedConfig];
 
     if ([cfg isLoggedIn]) {
+        NSString *npSummary = [[JFPlaybackManager sharedManager] nowPlayingSummary];
+        if (npSummary && [npSummary length] > 0) {
+            [rows addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                             @"nowplaying", @"type",
+                             @"Now Playing", @"title",
+                             npSummary, @"right",
+                             nil]];
+        }
         [rows addObject:[NSDictionary dictionaryWithObjectsAndKeys:@"resume", @"type", @"Continue Watching", @"title", nil]];
         [rows addObject:[NSDictionary dictionaryWithObjectsAndKeys:@"nextup", @"type", @"Next Up", @"title", nil]];
         NSArray *views = [JFState(self) objectForKey:@"views"];
@@ -1173,6 +1215,7 @@ static NSString *JFListCacheKey(NSDictionary *st) {
         }
     }
     [JFState(self) setObject:([cfg vpnStatusSummary] ?: @"") forKey:@"lastVPNSummary"];
+    [JFState(self) setObject:([[JFPlaybackManager sharedManager] nowPlayingSummary] ?: @"") forKey:@"lastNPSummary"];
     [JFState(self) setObject:rows forKey:@"rows"];
     [[self performSelector:@selector(list)] performSelector:@selector(reload)];
 }
@@ -1182,7 +1225,14 @@ static NSString *JFListCacheKey(NSDictionary *st) {
 }
 
 - (id)previewControlForItem:(long)row {
-    (void)row;
+    NSArray *rows = [JFState(self) objectForKey:@"rows"];
+    if (rows && row >= 0 && row < (long)[rows count]) {
+        NSDictionary *r = [rows objectAtIndex:(NSUInteger)row];
+        if ([[r objectForKey:@"type"] isEqualToString:@"nowplaying"]) {
+            NSDictionary *npItem = [[JFPlaybackManager sharedManager] nowPlayingItem];
+            if (npItem) return JFCreateItemPreview(npItem);
+        }
+    }
     return JFCreateHomePreview();
 }
 
@@ -1197,7 +1247,11 @@ static NSString *JFListCacheKey(NSDictionary *st) {
     NSDictionary *r = [[JFState(self) objectForKey:@"rows"] objectAtIndex:row];
     NSString *type = [r objectForKey:@"type"];
 
-    if ([type isEqualToString:@"vpn"]) {
+    if ([type isEqualToString:@"nowplaying"]) {
+        if (![[JFPlaybackManager sharedManager] presentNowPlaying]) {
+            [self performSelector:@selector(rebuildRows)];
+        }
+    } else if ([type isEqualToString:@"vpn"]) {
         [[self performSelector:@selector(stack)] pushController:JFCreateVPNController()];
     } else if ([type isEqualToString:@"quickconnect"]) {
         [[self performSelector:@selector(stack)] pushController:JFCreateQuickConnectController()];

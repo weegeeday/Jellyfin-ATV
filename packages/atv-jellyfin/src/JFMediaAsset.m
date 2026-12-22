@@ -213,6 +213,106 @@ id JFCreateMediaAsset(NSDictionary *item,
                                                          repeats:YES];
 }
 
+- (void)playAudioTrackList:(NSArray *)assets startIndex:(long)startIndex {
+    if (!assets || [assets count] == 0) return;
+    if (startIndex < 0 || startIndex >= (long)[assets count]) startIndex = 0;
+
+    id firstAsset = [assets objectAtIndex:(NSUInteger)startIndex];
+    [self stopTracking];
+    self.currentAsset = firstAsset;
+
+    NSMutableDictionary *st = JFState(firstAsset);
+    [[JFAPIClient sharedClient] reportPlaybackStart:[firstAsset performSelector:@selector(assetID)]
+                                      mediaSourceId:JFStr(st, @"mediaSourceId")
+                                      playSessionId:JFStr(st, @"playSessionId")
+                                      positionTicks:0];
+
+    id pm = [BRCLS(BRMediaPlayerManager) singleton];
+    NSError *err = nil;
+    id player = nil;
+    SEL listPlayerSel = sel_registerName("playerForMediaAssetAtIndex:inTrackList:error:");
+    if ([pm respondsToSelector:listPlayerSel]) {
+        player = ((id (*)(id, SEL, long, id, NSError **))objc_msgSend)(pm, listPlayerSel, startIndex, assets, &err);
+    }
+
+    if (player) {
+        [pm presentPlayer:player options:nil];
+    } else {
+        SEL presentListSel = sel_registerName("presentMediaAssetAtIndex:inTrackList:options:");
+        if ([pm respondsToSelector:presentListSel]) {
+            ((void (*)(id, SEL, long, id, id))objc_msgSend)(pm, presentListSel, startIndex, assets, nil);
+        } else {
+            [self playAsset:firstAsset];
+            return;
+        }
+    }
+
+    self.progressTimer = [NSTimer scheduledTimerWithTimeInterval:10.0
+                                                          target:self
+                                                        selector:@selector(pollPlaybackProgress:)
+                                                        userInfo:nil
+                                                         repeats:YES];
+}
+
+- (id)activeAudioPlayer {
+    id pm = [BRCLS(BRMediaPlayerManager) singleton];
+    if (!pm) return nil;
+    id player = nil;
+    SEL audioSel = sel_registerName("activeAudioPlayer");
+    if ([pm respondsToSelector:audioSel]) {
+        player = ((id (*)(id, SEL))objc_msgSend)(pm, audioSel);
+    }
+    if (!player && [pm respondsToSelector:@selector(activePlayer)]) {
+        id ap = [pm activePlayer];
+        id media = (ap && [ap respondsToSelector:@selector(media)]) ? [ap media] : nil;
+        if (media && [media respondsToSelector:@selector(hasVideoContent)]) {
+            BOOL hasVideo = ((BOOL (*)(id, SEL))objc_msgSend)(media, @selector(hasVideoContent));
+            if (!hasVideo) player = ap;
+        }
+    }
+    if (!player) return nil;
+    if ([player respondsToSelector:@selector(playerState)] && [player playerState] == 0) {
+        return nil;
+    }
+    id media = [player respondsToSelector:@selector(media)] ? [player media] : nil;
+    if (!media) return nil;
+    return player;
+}
+
+- (NSDictionary *)nowPlayingItem {
+    id player = [self activeAudioPlayer];
+    if (!player) return nil;
+    id media = [player media];
+    return media ? JFDict(JFState(media), @"item") : nil;
+}
+
+- (NSString *)nowPlayingSummary {
+    id player = [self activeAudioPlayer];
+    if (!player) return nil;
+    id media = [player media];
+    if (!media) return nil;
+    NSString *title = [media respondsToSelector:@selector(title)] ? [media performSelector:@selector(title)] : nil;
+    NSString *artist = [media respondsToSelector:@selector(artist)] ? [media performSelector:@selector(artist)] : nil;
+    if (!title || [title length] == 0) title = @"Music";
+    NSString *text = (artist && [artist length] > 0)
+        ? [NSString stringWithFormat:@"%@ - %@", artist, title]
+        : title;
+    if ([text length] > 38) {
+        text = [[text substringToIndex:35] stringByAppendingString:@"..."];
+    }
+    BOOL paused = ([player respondsToSelector:@selector(playerState)] && [player playerState] == 2);
+    return paused ? [NSString stringWithFormat:@"Paused: %@", text] : text;
+}
+
+- (BOOL)presentNowPlaying {
+    id player = [self activeAudioPlayer];
+    if (!player) return NO;
+    id pm = [BRCLS(BRMediaPlayerManager) singleton];
+    if (!pm) return NO;
+    [pm presentPlayer:player options:nil];
+    return YES;
+}
+
 - (void)pollPlaybackProgress:(NSTimer *)timer {
     (void)timer;
     if (!self.currentAsset) {
@@ -221,9 +321,11 @@ id JFCreateMediaAsset(NSDictionary *item,
     }
     id pm = [BRCLS(BRMediaPlayerManager) singleton];
     id player = [pm activePlayer];
+    if (!player) player = [self activeAudioPlayer];
     NSMutableDictionary *st = JFState(self.currentAsset);
 
-    if (!player || [player media] != self.currentAsset) {
+    id curMedia = (player && [player respondsToSelector:@selector(media)]) ? [player media] : nil;
+    if (!player || !curMedia || ([player respondsToSelector:@selector(playerState)] && [player playerState] == 0)) {
         unsigned int lastSecs = [JFNum(st, @"resumeSeconds") unsignedIntValue];
         [[JFAPIClient sharedClient] reportPlaybackStopped:[self.currentAsset performSelector:@selector(assetID)]
                                             mediaSourceId:JFStr(st, @"mediaSourceId")
@@ -231,6 +333,26 @@ id JFCreateMediaAsset(NSDictionary *item,
                                             positionTicks:(long long)lastSecs * 10000000LL];
         [self stopTracking];
         return;
+    }
+
+    if (curMedia != self.currentAsset) {
+        // Track advanced in a music playlist/album queue
+        unsigned int lastSecs = [JFNum(st, @"resumeSeconds") unsignedIntValue];
+        [[JFAPIClient sharedClient] reportPlaybackStopped:[self.currentAsset performSelector:@selector(assetID)]
+                                            mediaSourceId:JFStr(st, @"mediaSourceId")
+                                            playSessionId:JFStr(st, @"playSessionId")
+                                            positionTicks:(long long)lastSecs * 10000000LL];
+        if (JFDict(JFState(curMedia), @"item")) {
+            self.currentAsset = curMedia;
+            st = JFState(self.currentAsset);
+            [[JFAPIClient sharedClient] reportPlaybackStart:[self.currentAsset performSelector:@selector(assetID)]
+                                              mediaSourceId:JFStr(st, @"mediaSourceId")
+                                              playSessionId:JFStr(st, @"playSessionId")
+                                              positionTicks:0];
+        } else {
+            [self stopTracking];
+            return;
+        }
     }
 
     double elapsed = [player elapsedTime];
