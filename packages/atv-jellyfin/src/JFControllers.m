@@ -800,40 +800,95 @@ static NSString *JFListCacheKey(NSDictionary *st) {
     }
     NSString *ckey = JFListCacheKey(st);
     if (ckey && gJFListCache) {
-        NSArray *cached = [gJFListCache objectForKey:ckey];
-        if (cached) {
-            [st setObject:cached forKey:@"items"];
-            [st setObject:[NSNumber numberWithBool:NO] forKey:@"loading"];
-            [[self performSelector:@selector(list)] performSelector:@selector(reload)];
-            if ([self respondsToSelector:@selector(updatePreviewController)]) {
-                [self performSelector:@selector(updatePreviewController)];
+        id cached = [gJFListCache objectForKey:ckey];
+        if ([cached isKindOfClass:[NSDictionary class]]) {
+            NSArray *cItems = [cached objectForKey:@"items"];
+            NSNumber *cTotal = [cached objectForKey:@"totalCount"];
+            if ([cItems isKindOfClass:[NSArray class]]) {
+                [st setObject:[NSMutableArray arrayWithArray:cItems] forKey:@"items"];
+                if (cTotal) [st setObject:cTotal forKey:@"totalCount"];
+                [st setObject:[NSNumber numberWithBool:NO] forKey:@"loading"];
+                [[self performSelector:@selector(list)] performSelector:@selector(reload)];
+                if ([self respondsToSelector:@selector(updatePreviewController)]) {
+                    [self performSelector:@selector(updatePreviewController)];
+                }
+                return;
             }
-            return;
         }
     }
     [self performSelector:@selector(loadItems)];
 }
 
-- (void)loadItems {
+- (BOOL)jfSupportsPagination {
+    JFListMode mode = (JFListMode)[[JFState(self) objectForKey:@"mode"] intValue];
+    return (mode == JFListModeLibrary || mode == JFListModeGenres || mode == JFListModeArtists || mode == JFListModeAlbumTracks);
+}
+
+- (BOOL)jfCanLoadMore {
+    if (![self jfSupportsPagination]) return NO;
     NSMutableDictionary *st = JFState(self);
-    [st setObject:[NSNumber numberWithBool:YES] forKey:@"loading"];
-    [[self performSelector:@selector(list)] performSelector:@selector(reload)];
+    NSArray *items = [st objectForKey:@"items"];
+    long total = [[st objectForKey:@"totalCount"] longValue];
+    return (items && total > (long)[items count]);
+}
+
+- (void)jfFetchPageAtStartIndex:(NSInteger)startIndex isAppend:(BOOL)isAppend {
+    NSMutableDictionary *st = JFState(self);
+    if (isAppend) {
+        if ([[st objectForKey:@"loadingMore"] boolValue]) return;
+        [st setObject:[NSNumber numberWithBool:YES] forKey:@"loadingMore"];
+    } else {
+        [st setObject:[NSNumber numberWithBool:YES] forKey:@"loading"];
+        [st setObject:[NSNumber numberWithBool:NO] forKey:@"loadingMore"];
+        [[self performSelector:@selector(list)] performSelector:@selector(reload)];
+    }
 
     NSString *ckey = [JFListCacheKey(st) copy];
     JFJSONCallback done = ^(id json, NSError *error) {
-        [JFState(self) setObject:[NSNumber numberWithBool:NO] forKey:@"loading"];
+        NSMutableDictionary *curSt = JFState(self);
+        [curSt setObject:[NSNumber numberWithBool:NO] forKey:@"loading"];
+        [curSt setObject:[NSNumber numberWithBool:NO] forKey:@"loadingMore"];
+
+        id listObj = [self performSelector:@selector(list)];
+        long prevSel = (isAppend && [listObj respondsToSelector:@selector(selection)])
+            ? ((long (*)(id, SEL))objc_msgSend)(listObj, @selector(selection))
+            : -1;
+
         if (!error && [json isKindOfClass:[NSDictionary class]]) {
             NSArray *arr = [json objectForKey:@"Items"];
+            NSNumber *tot = JFNum(json, @"TotalRecordCount");
             if ([arr isKindOfClass:[NSArray class]]) {
-                [JFState(self) setObject:arr forKey:@"items"];
+                NSMutableArray *merged = nil;
+                if (isAppend) {
+                    NSArray *existing = [curSt objectForKey:@"items"];
+                    merged = existing ? [NSMutableArray arrayWithArray:existing] : [NSMutableArray array];
+                    if ([arr count] > 0) {
+                        [merged addObjectsFromArray:arr];
+                    } else {
+                        // Server returned empty page; stop paginating
+                        tot = [NSNumber numberWithUnsignedInteger:[merged count]];
+                    }
+                } else {
+                    merged = [NSMutableArray arrayWithArray:arr];
+                }
+                [curSt setObject:merged forKey:@"items"];
+                long totalVal = tot ? [tot longValue] : (long)[merged count];
+                [curSt setObject:[NSNumber numberWithLong:totalVal] forKey:@"totalCount"];
                 if (ckey) {
                     if (!gJFListCache) gJFListCache = [[NSMutableDictionary alloc] init];
-                    [gJFListCache setObject:arr forKey:ckey];
+                    [gJFListCache setObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                             [NSArray arrayWithArray:merged], @"items",
+                                             [NSNumber numberWithLong:totalVal], @"totalCount",
+                                             nil]
+                                     forKey:ckey];
                 }
             }
         }
         [ckey release];
-        [[self performSelector:@selector(list)] performSelector:@selector(reload)];
+        [listObj performSelector:@selector(reload)];
+        if (isAppend && prevSel >= 0 && [listObj respondsToSelector:@selector(setSelection:)]) {
+            ((void (*)(id, SEL, long))objc_msgSend)(listObj, @selector(setSelection:), prevSel);
+        }
         if ([self respondsToSelector:@selector(updatePreviewController)]) {
             [self performSelector:@selector(updatePreviewController)];
         }
@@ -858,16 +913,16 @@ static NSString *JFListCacheKey(NSDictionary *st) {
             [api searchItems:[st objectForKey:@"searchQuery"] completion:done];
             break;
         case JFListModeAlbumTracks:
-            [api fetchTracksInAlbum:[st objectForKey:@"parentId"] completion:done];
+            [api fetchTracksInAlbum:[st objectForKey:@"parentId"] startIndex:startIndex limit:200 completion:done];
             break;
         case JFListModeGenres: {
             BOOL isMusic = [[st objectForKey:@"isMusic"] boolValue];
-            [api fetchGenresInParent:[st objectForKey:@"parentId"] includeTypes:[st objectForKey:@"includeTypes"] isMusic:isMusic completion:done];
+            [api fetchGenresInParent:[st objectForKey:@"parentId"] includeTypes:[st objectForKey:@"includeTypes"] isMusic:isMusic startIndex:startIndex limit:200 completion:done];
             break;
         }
         case JFListModeArtists: {
             BOOL albumOnly = ![[st objectForKey:@"includeTypes"] isEqualToString:@"MusicVideo"];
-            [api fetchArtistsInParent:[st objectForKey:@"parentId"] albumArtistsOnly:albumOnly completion:done];
+            [api fetchArtistsInParent:[st objectForKey:@"parentId"] albumArtistsOnly:albumOnly startIndex:startIndex limit:200 completion:done];
             break;
         }
         case JFListModeLibrary:
@@ -877,9 +932,21 @@ static NSString *JFListCacheKey(NSDictionary *st) {
                              sortBy:[st objectForKey:@"sortBy"]
                           sortOrder:[st objectForKey:@"sortOrder"]
                          extraQuery:[st objectForKey:@"extraQuery"]
+                         startIndex:startIndex
+                              limit:200
                          completion:done];
             break;
     }
+}
+
+- (void)loadItems {
+    [self jfFetchPageAtStartIndex:0 isAppend:NO];
+}
+
+- (void)loadMoreItems {
+    NSArray *items = [JFState(self) objectForKey:@"items"];
+    if (!items || ![self jfCanLoadMore]) return;
+    [self jfFetchPageAtStartIndex:(NSInteger)[items count] isAppend:YES];
 }
 
 - (BOOL)jfHasShuffleRow {
@@ -901,7 +968,7 @@ static NSString *JFListCacheKey(NSDictionary *st) {
     if ([[JFState(self) objectForKey:@"loading"] boolValue]) return 1;
     NSArray *items = [JFState(self) objectForKey:@"items"];
     if ([items count] == 0) return 1;
-    return (long)[items count] + ([self jfHasShuffleRow] ? 1 : 0);
+    return (long)[items count] + ([self jfHasShuffleRow] ? 1 : 0) + ([self jfCanLoadMore] ? 1 : 0);
 }
 
 - (id)itemForRow:(long)row {
@@ -912,6 +979,16 @@ static NSString *JFListCacheKey(NSDictionary *st) {
         return JFMakeMenuItem(@"Shuffle", [NSString stringWithFormat:@"%lu tracks", (unsigned long)[items count]], NO);
     }
     long idx = hasShuffle ? (row - 1) : row;
+    if ([self jfCanLoadMore] && idx >= (long)[items count] - 35) {
+        [self performSelector:@selector(loadMoreItems)];
+    }
+    if ([self jfCanLoadMore] && idx == (long)[items count]) {
+        long total = [[JFState(self) objectForKey:@"totalCount"] longValue];
+        BOOL busy = [[JFState(self) objectForKey:@"loadingMore"] boolValue];
+        NSString *lbl = busy ? @"Loading more..." : @"Load More";
+        NSString *sub = [NSString stringWithFormat:@"%lu / %ld", (unsigned long)[items count], total];
+        return JFMakeMenuItem(lbl, sub, NO);
+    }
     if ([items count] == 0 || idx < 0 || idx >= (long)[items count]) return JFMakeMenuItem(@"No items found", nil, NO);
 
     NSDictionary *it = [items objectAtIndex:(NSUInteger)idx];
@@ -1000,6 +1077,10 @@ static NSString *JFListCacheKey(NSDictionary *st) {
         return;
     }
     long idx = hasShuffle ? (row - 1) : row;
+    if ([self jfCanLoadMore] && idx == (long)[items count]) {
+        [self performSelector:@selector(loadMoreItems)];
+        return;
+    }
     if ([items count] == 0 || idx < 0 || idx >= (long)[items count]) return;
 
     NSDictionary *it = [items objectAtIndex:(NSUInteger)idx];

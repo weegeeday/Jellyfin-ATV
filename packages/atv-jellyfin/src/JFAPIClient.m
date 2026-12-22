@@ -165,7 +165,7 @@ static NSString *JFURLEncode(NSString *str) {
 }
 
 - (void)fetchItemsInParent:(NSString *)parentId includeTypes:(NSString *)types completion:(JFJSONCallback)completion {
-    [self fetchItemsInParent:parentId includeTypes:types sortBy:@"SortName" sortOrder:@"Ascending" extraQuery:nil completion:completion];
+    [self fetchItemsInParent:parentId includeTypes:types sortBy:@"SortName" sortOrder:@"Ascending" extraQuery:nil startIndex:0 limit:200 completion:completion];
 }
 
 - (void)fetchItemsInParent:(NSString *)parentId
@@ -173,12 +173,16 @@ static NSString *JFURLEncode(NSString *str) {
                     sortBy:(NSString *)sortBy
                  sortOrder:(NSString *)sortOrder
                 extraQuery:(NSString *)extraQuery
+                startIndex:(NSInteger)startIndex
+                     limit:(NSInteger)limit
                 completion:(JFJSONCallback)completion {
     NSString *uid = [JFConfig sharedConfig].userId;
     NSString *sb = (sortBy && [sortBy length] > 0) ? sortBy : @"SortName";
     NSString *so = (sortOrder && [sortOrder length] > 0) ? sortOrder : @"Ascending";
-    NSMutableString *path = [NSMutableString stringWithFormat:@"/Users/%@/Items?ParentId=%@&SortBy=%@&SortOrder=%@&Fields=Overview,MediaSources,RunTimeTicks,UserData,OfficialRating,CommunityRating,Genres,AlbumArtist,Artists,Album,AlbumId,ImageTags&Limit=250",
-                             JFURLEncode(uid), JFURLEncode(parentId), JFURLEncode(sb), JFURLEncode(so)];
+    if (startIndex < 0) startIndex = 0;
+    if (limit <= 0) limit = 200;
+    NSMutableString *path = [NSMutableString stringWithFormat:@"/Users/%@/Items?ParentId=%@&SortBy=%@&SortOrder=%@&Fields=Overview,MediaSources,RunTimeTicks,UserData,OfficialRating,CommunityRating,Genres,AlbumArtist,Artists,Album,AlbumId,ImageTags&StartIndex=%ld&Limit=%ld",
+                             JFURLEncode(uid), JFURLEncode(parentId), JFURLEncode(sb), JFURLEncode(so), (long)startIndex, (long)limit];
     if (types && [types length] > 0) {
         [path appendFormat:@"&IncludeItemTypes=%@&Recursive=true", JFURLEncode(types)];
     }
@@ -188,22 +192,26 @@ static NSString *JFURLEncode(NSString *str) {
     [self requestMethod:@"GET" path:path body:nil completion:completion];
 }
 
-- (void)fetchGenresInParent:(NSString *)parentId includeTypes:(NSString *)types isMusic:(BOOL)isMusic completion:(JFJSONCallback)completion {
+- (void)fetchGenresInParent:(NSString *)parentId includeTypes:(NSString *)types isMusic:(BOOL)isMusic startIndex:(NSInteger)startIndex limit:(NSInteger)limit completion:(JFJSONCallback)completion {
     NSString *uid = [JFConfig sharedConfig].userId;
+    if (startIndex < 0) startIndex = 0;
+    if (limit <= 0) limit = 200;
     NSString *endpoint = isMusic ? @"/MusicGenres" : @"/Genres";
-    NSMutableString *path = [NSMutableString stringWithFormat:@"%@?ParentId=%@&UserId=%@&SortBy=SortName&SortOrder=Ascending&Fields=ImageTags&Limit=200",
-                             endpoint, JFURLEncode(parentId), JFURLEncode(uid)];
+    NSMutableString *path = [NSMutableString stringWithFormat:@"%@?ParentId=%@&UserId=%@&SortBy=SortName&SortOrder=Ascending&Fields=ImageTags&StartIndex=%ld&Limit=%ld",
+                             endpoint, JFURLEncode(parentId), JFURLEncode(uid), (long)startIndex, (long)limit];
     if (!isMusic && types && [types length] > 0) {
         [path appendFormat:@"&IncludeItemTypes=%@&Recursive=true", JFURLEncode(types)];
     }
     [self requestMethod:@"GET" path:path body:nil completion:completion];
 }
 
-- (void)fetchArtistsInParent:(NSString *)parentId albumArtistsOnly:(BOOL)albumOnly completion:(JFJSONCallback)completion {
+- (void)fetchArtistsInParent:(NSString *)parentId albumArtistsOnly:(BOOL)albumOnly startIndex:(NSInteger)startIndex limit:(NSInteger)limit completion:(JFJSONCallback)completion {
     NSString *uid = [JFConfig sharedConfig].userId;
+    if (startIndex < 0) startIndex = 0;
+    if (limit <= 0) limit = 200;
     NSString *endpoint = albumOnly ? @"/Artists/AlbumArtists" : @"/Artists";
-    NSString *path = [NSString stringWithFormat:@"%@?ParentId=%@&UserId=%@&SortBy=SortName&SortOrder=Ascending&Fields=Overview,Genres,ImageTags&Limit=250",
-                      endpoint, JFURLEncode(parentId), JFURLEncode(uid)];
+    NSString *path = [NSString stringWithFormat:@"%@?ParentId=%@&UserId=%@&SortBy=SortName&SortOrder=Ascending&Fields=Overview,Genres,ImageTags&StartIndex=%ld&Limit=%ld",
+                      endpoint, JFURLEncode(parentId), JFURLEncode(uid), (long)startIndex, (long)limit];
     [self requestMethod:@"GET" path:path body:nil completion:completion];
 }
 
@@ -215,10 +223,12 @@ static NSString *JFURLEncode(NSString *str) {
     [self requestMethod:@"GET" path:path body:nil completion:completion];
 }
 
-- (void)fetchTracksInAlbum:(NSString *)albumId completion:(JFJSONCallback)completion {
+- (void)fetchTracksInAlbum:(NSString *)albumId startIndex:(NSInteger)startIndex limit:(NSInteger)limit completion:(JFJSONCallback)completion {
     NSString *uid = [JFConfig sharedConfig].userId;
-    NSString *path = [NSString stringWithFormat:@"/Users/%@/Items?ParentId=%@&SortBy=ParentIndexNumber,IndexNumber,SortName&SortOrder=Ascending&Fields=Overview,MediaSources,RunTimeTicks,UserData,Genres,AlbumArtist,Artists,Album,AlbumId,ImageTags&Limit=200",
-                      JFURLEncode(uid), JFURLEncode(albumId)];
+    if (startIndex < 0) startIndex = 0;
+    if (limit <= 0) limit = 200;
+    NSString *path = [NSString stringWithFormat:@"/Users/%@/Items?ParentId=%@&SortBy=ParentIndexNumber,IndexNumber,SortName&SortOrder=Ascending&Fields=Overview,MediaSources,RunTimeTicks,UserData,Genres,AlbumArtist,Artists,Album,AlbumId,ImageTags&StartIndex=%ld&Limit=%ld",
+                      JFURLEncode(uid), JFURLEncode(albumId), (long)startIndex, (long)limit];
     [self requestMethod:@"GET" path:path body:nil completion:completion];
 }
 
