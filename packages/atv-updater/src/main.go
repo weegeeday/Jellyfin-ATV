@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -156,7 +157,22 @@ func fetchLatestRelease(client *http.Client, repo string) (*GHRelease, error) {
 	return &rel, nil
 }
 
-func downloadDeb(client *http.Client, url, dest string) error {
+func downloadDeb(client *http.Client, url, dest string, expectedSize int64) error {
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			time.Sleep(2 * time.Second)
+		}
+		if err := downloadDebOnce(client, url, dest, expectedSize); err != nil {
+			lastErr = err
+			continue
+		}
+		return nil
+	}
+	return lastErr
+}
+
+func downloadDebOnce(client *http.Client, url, dest string, expectedSize int64) error {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return err
@@ -177,13 +193,19 @@ func downloadDeb(client *http.Client, url, dest string) error {
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(f, resp.Body)
+	written, copyErr := io.Copy(f, resp.Body)
 	closeErr := f.Close()
 	if copyErr != nil {
+		_ = os.Remove(dest)
 		return copyErr
 	}
 	if closeErr != nil {
+		_ = os.Remove(dest)
 		return closeErr
+	}
+	if expectedSize > 0 && written != expectedSize {
+		_ = os.Remove(dest)
+		return fmt.Errorf("truncated download: got %d of %d bytes", written, expectedSize)
 	}
 
 	// Verify Debian archive magic "!<arch>\n"
@@ -203,8 +225,16 @@ func downloadDeb(client *http.Client, url, dest string) error {
 
 func acquireLock() bool {
 	if fi, err := os.Stat(lockFile); err == nil {
-		// Stale lock older than 15 minutes
-		if time.Since(fi.ModTime()) < 15*time.Minute {
+		// Check if the owning PID is still alive; immediately reclaim if dead.
+		alive := false
+		if raw, rerr := ioutil.ReadFile(lockFile); rerr == nil {
+			if pid, perr := strconv.Atoi(strings.TrimSpace(string(raw))); perr == nil && pid > 1 && pid != os.Getpid() {
+				if syscall.Kill(pid, 0) == nil {
+					alive = true
+				}
+			}
+		}
+		if alive && time.Since(fi.ModTime()) < 15*time.Minute {
 			return false
 		}
 	}
@@ -295,7 +325,7 @@ func runUpdateCycle(checkOnly, force bool) {
 	for _, a := range assets {
 		dest := filepath.Join(tmpDir, a.Name)
 		log.Printf("Downloading %s (%d bytes)...", a.Name, a.Size)
-		if err := downloadDeb(client, a.BrowserDownloadURL, dest); err != nil {
+		if err := downloadDeb(client, a.BrowserDownloadURL, dest, a.Size); err != nil {
 			log.Printf("Failed downloading %s: %v", a.Name, err)
 			writeStatus(Status{State: "error", DeviceTag: devTag, InstalledVersion: installed, LatestVersion: rel.TagName, Error: err.Error()})
 			return

@@ -77,11 +77,17 @@ static void hook_BRTextEntry_controlWasActivated(id self, SEL _cmd) {
 
     NSString *curText = @"";
     BOOL isSecure = NO;
-    id tf = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("textField"));
+    id tf = [self respondsToSelector:sel_registerName("textField")]
+        ? ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("textField"))
+        : nil;
     if (tf) {
-        NSString *s = ((id (*)(id, SEL))objc_msgSend)(tf, sel_registerName("stringValue"));
-        if ([s isKindOfClass:[NSString class]]) curText = s;
-        isSecure = ((BOOL (*)(id, SEL))objc_msgSend)(tf, sel_registerName("useSecureText"));
+        if ([tf respondsToSelector:sel_registerName("stringValue")]) {
+            NSString *s = ((id (*)(id, SEL))objc_msgSend)(tf, sel_registerName("stringValue"));
+            if ([s isKindOfClass:[NSString class]]) curText = s;
+        }
+        if ([tf respondsToSelector:sel_registerName("useSecureText")]) {
+            isSecure = ((BOOL (*)(id, SEL))objc_msgSend)(tf, sel_registerName("useSecureText"));
+        }
     }
 
     rlog(@"TextEntry activated (secure=%d, len=%lu)", (int)isSecure, (unsigned long)[curText length]);
@@ -170,7 +176,12 @@ static void handleTextSubmitOnMain(void) {
     rlog(@"Published Bonjour service: %@.%@ on port %ld", [sender name], [sender type], (long)[sender port]);
 }
 - (void)netService:(NSNetService *)sender didNotPublish:(NSDictionary *)errorDict {
-    rlog(@"Failed to publish Bonjour service: %@", errorDict);
+    rlog(@"Failed to publish Bonjour service: %@ (retrying in 5s)", errorDict);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (gNetService == sender) {
+            ((void (*)(id, SEL))objc_msgSend)(gNetService, sel_registerName("publish"));
+        }
+    });
 }
 @end
 

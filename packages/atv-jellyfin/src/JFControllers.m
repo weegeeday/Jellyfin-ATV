@@ -285,6 +285,7 @@ static id JFCreateTextEntry(NSString *title, NSString *label, NSString *initial,
 - (void)controlWasActivated {
     JFCallSuperVoid0(self, _cmd);
     [self performSelector:@selector(refreshStatus)];
+    [[JFState(self) objectForKey:@"timer"] invalidate];
     NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:2.0 target:self selector:@selector(refreshStatus) userInfo:nil repeats:YES];
     [JFState(self) setObject:t forKey:@"timer"];
 }
@@ -503,9 +504,9 @@ static id JFCreateTextEntry(NSString *title, NSString *label, NSString *initial,
 - (id)itemForRow:(long)row {
     if ([[JFState(self) objectForKey:@"loading"] boolValue]) return JFMakeMenuItem(@"Loading users...", nil, NO);
     NSArray *users = [JFState(self) objectForKey:@"users"];
-    if (row < (long)[users count]) {
-        NSDictionary *u = [users objectAtIndex:row];
-        return JFMakeMenuItem([u objectForKey:@"Name"] ?: @"User", nil, YES);
+    if (row >= 0 && row < (long)[users count]) {
+        NSDictionary *u = [users objectAtIndex:(NSUInteger)row];
+        return JFMakeMenuItem(JFStr(u, @"Name") ?: @"User", nil, YES);
     }
     return JFMakeMenuItem(@"Enter Username Manually...", nil, YES);
 }
@@ -513,9 +514,9 @@ static id JFCreateTextEntry(NSString *title, NSString *label, NSString *initial,
 - (void)itemSelected:(long)row {
     if ([[JFState(self) objectForKey:@"loading"] boolValue]) return;
     NSArray *users = [JFState(self) objectForKey:@"users"];
-    if (row < (long)[users count]) {
-        NSDictionary *u = [users objectAtIndex:row];
-        [self performSelector:@selector(promptPasswordForUser:) withObject:([u objectForKey:@"Name"] ?: @"")];
+    if (row >= 0 && row < (long)[users count]) {
+        NSDictionary *u = [users objectAtIndex:(NSUInteger)row];
+        [self performSelector:@selector(promptPasswordForUser:) withObject:(JFStr(u, @"Name") ?: @"")];
     } else {
         id te = JFCreateTextEntry(@"Jellyfin Username", @"Username", nil, NO, self, ^(NSString *uname) {
             [[self performSelector:@selector(stack)] performSelector:@selector(popController)];
@@ -855,9 +856,9 @@ static NSString *JFListCacheKey(NSDictionary *st) {
 - (id)itemForRow:(long)row {
     if ([[JFState(self) objectForKey:@"loading"] boolValue]) return JFMakeMenuItem(@"Loading...", nil, NO);
     NSArray *items = [JFState(self) objectForKey:@"items"];
-    if ([items count] == 0) return JFMakeMenuItem(@"No items found", nil, NO);
+    if ([items count] == 0 || row < 0 || row >= (long)[items count]) return JFMakeMenuItem(@"No items found", nil, NO);
 
-    NSDictionary *it = [items objectAtIndex:row];
+    NSDictionary *it = [items objectAtIndex:(NSUInteger)row];
     NSString *name = [it objectForKey:@"Name"] ?: @"Untitled";
     NSString *type = [it objectForKey:@"Type"] ?: @"";
     NSString *right = @"";
@@ -914,9 +915,9 @@ static NSString *JFListCacheKey(NSDictionary *st) {
 - (void)itemSelected:(long)row {
     if ([[JFState(self) objectForKey:@"loading"] boolValue]) return;
     NSArray *items = [JFState(self) objectForKey:@"items"];
-    if ([items count] == 0) return;
+    if ([items count] == 0 || row < 0 || row >= (long)[items count]) return;
 
-    NSDictionary *it = [items objectAtIndex:row];
+    NSDictionary *it = [items objectAtIndex:(NSUInteger)row];
     NSString *type = [it objectForKey:@"Type"] ?: @"";
     NSString *itemId = [it objectForKey:@"Id"];
     NSString *name = [it objectForKey:@"Name"] ?: @"";
@@ -1134,6 +1135,7 @@ static NSString *JFListCacheKey(NSDictionary *st) {
     if ([[JFConfig sharedConfig] isLoggedIn]) {
         [self performSelector:@selector(loadViews)];
     }
+    [[JFState(self) objectForKey:@"vpnTimer"] invalidate];
     NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:5.0 target:self selector:@selector(pollVPNBadge) userInfo:nil repeats:YES];
     [JFState(self) setObject:t forKey:@"vpnTimer"];
 }
@@ -1237,14 +1239,18 @@ static NSString *JFListCacheKey(NSDictionary *st) {
 }
 
 - (id)itemForRow:(long)row {
-    NSDictionary *r = [[JFState(self) objectForKey:@"rows"] objectAtIndex:row];
+    NSArray *rows = [JFState(self) objectForKey:@"rows"];
+    if (!rows || row < 0 || row >= (long)[rows count]) return JFMakeMenuItem(@"", nil, NO);
+    NSDictionary *r = [rows objectAtIndex:(NSUInteger)row];
     NSString *type = [r objectForKey:@"type"];
     BOOL arrow = !([type isEqualToString:@"signout"]);
     return JFMakeMenuItem([r objectForKey:@"title"], [r objectForKey:@"right"], arrow);
 }
 
 - (void)itemSelected:(long)row {
-    NSDictionary *r = [[JFState(self) objectForKey:@"rows"] objectAtIndex:row];
+    NSArray *rows = [JFState(self) objectForKey:@"rows"];
+    if (!rows || row < 0 || row >= (long)[rows count]) return;
+    NSDictionary *r = [rows objectAtIndex:(NSUInteger)row];
     NSString *type = [r objectForKey:@"type"];
 
     if ([type isEqualToString:@"nowplaying"]) {

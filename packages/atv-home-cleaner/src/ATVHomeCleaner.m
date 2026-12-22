@@ -191,10 +191,14 @@ static NSString *readInstalledUpdaterVersion(void) {
 
     NSDictionary *st = readUpdaterStatus();
     if (!st) return;
-    NSString *state = [st objectForKey:@"state"] ?: @"";
-    NSString *inst  = [st objectForKey:@"installed_version"] ?: readInstalledUpdaterVersion();
-    NSString *lat   = [st objectForKey:@"latest_version"] ?: @"";
-    NSString *err   = [st objectForKey:@"error"] ?: @"";
+    id sVal = [st objectForKey:@"state"];
+    id iVal = [st objectForKey:@"installed_version"];
+    id lVal = [st objectForKey:@"latest_version"];
+    id eVal = [st objectForKey:@"error"];
+    NSString *state = [sVal isKindOfClass:[NSString class]] ? (NSString *)sVal : @"";
+    NSString *inst  = ([iVal isKindOfClass:[NSString class]] && [(NSString *)iVal length] > 0) ? (NSString *)iVal : readInstalledUpdaterVersion();
+    NSString *lat   = [lVal isKindOfClass:[NSString class]] ? (NSString *)lVal : @"";
+    NSString *err   = [eVal isKindOfClass:[NSString class]] ? (NSString *)eVal : @"";
 
     NSString *primary = nil;
     NSString *secondary = nil;
