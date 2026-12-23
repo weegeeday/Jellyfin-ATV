@@ -5,36 +5,44 @@ HOSTS="/etc/hosts"
 MARKER_BEGIN="# BEGIN ATV-OTA-BLOCK"
 MARKER_END="# END ATV-OTA-BLOCK"
 
-# Remove any existing managed block first
+# Remove any existing managed block first (use sed, since awk is not installed on ATV3)
 if grep -q "$MARKER_BEGIN" "$HOSTS" 2>/dev/null; then
-  awk -v b="$MARKER_BEGIN" -v e="$MARKER_END" '
-    $0 == b { skip=1; next }
-    $0 == e { skip=0; next }
-    !skip { print }
-  ' "$HOSTS" > "${HOSTS}.tmp" && mv "${HOSTS}.tmp" "$HOSTS"
+  sed "/^# BEGIN ATV-OTA-BLOCK$/,/^# END ATV-OTA-BLOCK$/d" "$HOSTS" > "${HOSTS}.tmp" && mv "${HOSTS}.tmp" "$HOSTS"
 fi
 
 cat >> "$HOSTS" << 'EOF'
 # BEGIN ATV-OTA-BLOCK
 127.0.0.1 mesu.apple.com
+::1       mesu.apple.com
 127.0.0.1 appldnld.apple.com
+::1       appldnld.apple.com
 127.0.0.1 appldnld.apple.com.edgesuite.net
+::1       appldnld.apple.com.edgesuite.net
 127.0.0.1 updates-http.cdn-apple.com
+::1       updates-http.cdn-apple.com
 127.0.0.1 updates.cdn-apple.com
+::1       updates.cdn-apple.com
 127.0.0.1 gdmf.apple.com
+::1       gdmf.apple.com
 127.0.0.1 swscan.apple.com
+::1       swscan.apple.com
 127.0.0.1 swcdn.apple.com
+::1       swcdn.apple.com
 127.0.0.1 swdist.apple.com
+::1       swdist.apple.com
 127.0.0.1 xp.apple.com
+::1       xp.apple.com
 # END ATV-OTA-BLOCK
 EOF
 
 # Unload and disable OTA-related LaunchDaemons if present
-for d in com.apple.OTACrashCopier.plist com.apple.OTATaskingAgent.plist com.apple.mobileassetd.plist; do
+for d in com.apple.OTACrashCopier.plist com.apple.OTATaskingAgent.plist com.apple.mobileassetd.plist com.apple.mobile.softwareupdated.plist com.apple.softwarebehaviorservicesd.plist; do
   if [ -f "/System/Library/LaunchDaemons/$d" ]; then
     launchctl unload -w "/System/Library/LaunchDaemons/$d" 2>/dev/null || true
   fi
 done
+killall -9 softwareupdated 2>/dev/null || true
+rm -rf /var/MobileAsset/Assets/com_apple_MobileAsset_SoftwareUpdate/* 2>/dev/null || true
 
 killall AppleTV 2>/dev/null || true
 exit 0

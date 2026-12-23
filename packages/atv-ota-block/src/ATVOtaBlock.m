@@ -20,6 +20,16 @@ static void noop_void_bool(id self, SEL _cmd, BOOL arg) {
     NSLog(@"[ATVOtaBlock] Blocked %@::%@", NSStringFromClass([self class]), NSStringFromSelector(_cmd));
 }
 
+static void noop_void_bool3(id self, SEL _cmd, BOOL a, BOOL b, BOOL c) {
+    (void)a; (void)b; (void)c;
+    NSLog(@"[ATVOtaBlock] Blocked %@::%@", NSStringFromClass([self class]), NSStringFromSelector(_cmd));
+}
+
+static void noop_void_obj(id self, SEL _cmd, id arg) {
+    (void)arg;
+    NSLog(@"[ATVOtaBlock] Blocked %@::%@", NSStringFromClass([self class]), NSStringFromSelector(_cmd));
+}
+
 static BOOL ret_no_obj(id self, SEL _cmd, id arg) {
     (void)arg;
     NSLog(@"[ATVOtaBlock] Blocked %@::%@", NSStringFromClass([self class]), NSStringFromSelector(_cmd));
@@ -87,6 +97,39 @@ static void ATVOtaBlockInit(void) {
             MSHookMessageEx(directorCls, @selector(startUpdateCheckForAutoApply), (IMP)noop_void, NULL);
             MSHookMessageEx(directorCls, @selector(startDownloadAndApply), (IMP)noop_void, (IMP *)&orig_startDownloadAndApply);
             MSHookMessageEx(directorCls, @selector(_showDownloadAndApplyConfirmationDialog:), (IMP)noop_void_bool, (IMP *)&orig_showDownloadDialog);
+            SEL autoApplyDlgSel = sel_registerName("_showApplyConfirmationDialogAutoTriggered:redownloading:forLargeUpdate:");
+            if (class_getInstanceMethod(directorCls, autoApplyDlgSel)) {
+                MSHookMessageEx(directorCls, autoApplyDlgSel, (IMP)noop_void_bool3, NULL);
+            }
+        }
+
+        // ATV3 (iOS 8.4.4) update state-machine engine
+        Class engineCls = objc_getClass("ATVSWUpdateEngine");
+        if (engineCls) {
+            const char *voidSels[] = {
+                "_performCheck",
+                "_recheckForNewerUpdate",
+                "_downloadAsset",
+                "_downloadBrain",
+                "_verifyAndUnarchiveUpdate",
+                "_prepareAndApplyUpdate",
+                "_prepareAndApplyUpdateThreaded",
+                NULL
+            };
+            for (int i = 0; voidSels[i]; i++) {
+                SEL s = sel_registerName(voidSels[i]);
+                if (class_getInstanceMethod(engineCls, s)) {
+                    MSHookMessageEx(engineCls, s, (IMP)noop_void, NULL);
+                }
+            }
+            SEL detSel = sel_registerName("_determineAssetToApplyAsync:");
+            if (class_getInstanceMethod(engineCls, detSel)) {
+                MSHookMessageEx(engineCls, detSel, (IMP)noop_void_obj, NULL);
+            }
+            SEL goodSel = sel_registerName("_goodTimeToDownloadUpdate");
+            if (class_getInstanceMethod(engineCls, goodSel)) {
+                MSHookMessageEx(engineCls, goodSel, (IMP)ret_no_cls, NULL);
+            }
         }
 
         Class taskCls = objc_getClass("ATVSWUpdateCheckTask");
